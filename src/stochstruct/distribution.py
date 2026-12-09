@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 import copy
 from dataclasses import dataclass
 import math
 import os
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from stochstruct._common import (
     load_yaml_dict,
@@ -40,6 +40,8 @@ from stochstruct.schema import (
 
 if TYPE_CHECKING:
     from stochstruct.struct import Struct
+
+T = TypeVar("T")
 
 
 @dataclass(frozen=True)
@@ -137,7 +139,7 @@ class GeometricSpec:
     trunc_factor: float
 
 
-CompiledLeafSpec = (
+BaseLeafSpec = (
     ConstantSpec
     | WeightsSpec
     | IntUniformSpec
@@ -148,6 +150,17 @@ CompiledLeafSpec = (
     | TriangularSpec
     | GeometricSpec
 )
+
+
+@dataclass(frozen=True)
+class MixtureSpec:
+    """Compiled flat mixture leaf distribution with normalized probabilities."""
+
+    probs: tuple[float, ...]
+    components: tuple[BaseLeafSpec, ...]
+
+
+CompiledLeafSpec = BaseLeafSpec | MixtureSpec
 
 
 @dataclass(frozen=True)
@@ -348,6 +361,36 @@ def _compile_truncnorm_cdfs(
     return cdf_a, cdf_b
 
 
+def _normalize_weights(
+    weighted_items: Sequence[tuple[T, Any]],
+    path: str,
+) -> tuple[tuple[T, ...], tuple[float, ...]]:
+    """Validate finite non-negative weights, filter zero weights, and normalize."""
+    positive_items: list[T] = []
+    positive_weights: list[float] = []
+
+    for item, raw_w in weighted_items:
+        w_f = float(validate_finite_real(raw_w, f"weight at {path!r}"))
+        if w_f < 0.0:
+            raise ValueError(
+                f"Weight at {path!r} must be >= 0, got {raw_w!r}"
+            )
+        if w_f > 0.0:
+            positive_items.append(item)
+            positive_weights.append(w_f)
+
+    try:
+        total_w = math.fsum(positive_weights)
+    except OverflowError as exc:
+        raise ValueError(f"Total weight at {path!r} overflows float") from exc
+
+    if not math.isfinite(total_w) or total_w <= 0.0:
+        raise ValueError(f"Total weight at {path!r} must be > 0")
+
+    probs = tuple(w_f / total_w for w_f in positive_weights)
+    return tuple(positive_items), probs
+
+
 def _compile_weights(
     schema_node: LeafNode, raw_weights: Any, path: str
 ) -> WeightsSpec:
@@ -364,30 +407,12 @@ def _compile_weights(
     if len(raw_weights) == 0:
         raise ValueError(f"'weights' mapping at {path!r} must be non-empty")
 
-    positive_candidates: list[Any] = []
-    positive_weights: list[float] = []
-
-    for cand_key, raw_w in raw_weights.items():
-        cand = schema_node.validate_value(cand_key)
-        w_f = float(validate_finite_real(raw_w, f"weight at {path!r}"))
-        if w_f < 0.0:
-            raise ValueError(
-                f"Weight for candidate {cand!r} at {path!r} must be >= 0, got {raw_w!r}"
-            )
-        if w_f > 0.0:
-            positive_candidates.append(cand)
-            positive_weights.append(w_f)
-
-    try:
-        total_w = math.fsum(positive_weights)
-    except OverflowError as exc:
-        raise ValueError(f"Total weight at {path!r} overflows float") from exc
-
-    if not math.isfinite(total_w) or total_w <= 0.0:
-        raise ValueError(f"Total weight at {path!r} must be > 0")
-
-    probs = tuple(w_f / total_w for w_f in positive_weights)
-    return WeightsSpec(candidates=tuple(positive_candidates), probs=probs)
+    weighted_candidates = [
+        (schema_node.validate_value(cand_key), raw_w)
+        for cand_key, raw_w in raw_weights.items()
+    ]
+    candidates, probs = _normalize_weights(weighted_candidates, path)
+    return WeightsSpec(candidates=candidates, probs=probs)
 
 
 def _compile_uniform(
@@ -713,6 +738,83 @@ def _compile_geometric(
     )
 
 
+def _compile_leaf(
+    schema_node: LeafNode,
+    raw_node: Any,
+    location: str,
+    *,
+    allow_mixture: bool = True,
+) -> CompiledLeafSpec:
+    """Validate and compile a leaf distribution primitive."""
+    if isinstance(raw_node, dict):
+        validate_str_dict(raw_node, f"Leaf primitive at {location!r}")
+        if len(raw_node) != 1:
+            raise ValueError(
+                f"Leaf primitive dict at {location!r} must have exactly one key, "
+                f"got {len(raw_node)}"
+            )
+        prim_key = next(iter(raw_node))
+        if prim_key == "mixture" and allow_mixture:
+            return _compile_mixture(schema_node, raw_node["mixture"], location)
+        if prim_key == "weights":
+            return _compile_weights(schema_node, raw_node["weights"], location)
+        if prim_key == "uniform":
+            return _compile_uniform(schema_node, raw_node["uniform"], location)
+        if prim_key == "truncnorm":
+            return _compile_truncnorm(
+                schema_node, raw_node["truncnorm"], location
+            )
+        if prim_key == "lognorm":
+            return _compile_lognorm(schema_node, raw_node["lognorm"], location)
+        if prim_key == "exp":
+            return _compile_exp(schema_node, raw_node["exp"], location)
+        if prim_key == "triangular":
+            return _compile_triangular(
+                schema_node, raw_node["triangular"], location
+            )
+        if prim_key == "geometric":
+            return _compile_geometric(
+                schema_node, raw_node["geometric"], location
+            )
+        raise ValueError(
+            f"Unknown leaf primitive {prim_key!r} at {location!r}"
+        )
+
+    val = schema_node.validate_value(raw_node)
+    return ConstantSpec(value=val)
+
+
+def _compile_mixture(
+    schema_node: LeafNode,
+    raw_components: Any,
+    path: str,
+) -> MixtureSpec:
+    """Validate and compile a flat mixture primitive for any leaf type."""
+    if type(raw_components) is not list:
+        raise TypeError(
+            f"'mixture' at {path!r} must be list, got {type(raw_components).__name__}"
+        )
+    if len(raw_components) == 0:
+        raise ValueError(f"'mixture' at {path!r} must be non-empty")
+
+    weighted_components: list[tuple[BaseLeafSpec, Any]] = []
+    for idx, item in enumerate(raw_components):
+        entry = validate_str_dict(item, f"'mixture' entry {idx} at {path!r}")
+        validate_exact_keys(
+            entry.keys(),
+            {"weight", "dist"},
+            f"'mixture' entry {idx} at {path!r}",
+        )
+        comp_spec = _compile_leaf(
+            schema_node, entry["dist"], path, allow_mixture=False
+        )
+        assert not isinstance(comp_spec, MixtureSpec)
+        weighted_components.append((comp_spec, entry["weight"]))
+
+    components, probs = _normalize_weights(weighted_components, path)
+    return MixtureSpec(probs=probs, components=components)
+
+
 def _compile_node(
     schema_node: GroupNode | LeafNode,
     raw_node: Any,
@@ -774,40 +876,7 @@ def _compile_node(
             )
         return GroupDistNode(children=tuple(children))
 
-    if isinstance(raw_node, dict):
-        validate_str_dict(raw_node, f"Leaf primitive at {location!r}")
-        if len(raw_node) != 1:
-            raise ValueError(
-                f"Leaf primitive dict at {location!r} must have exactly one key, "
-                f"got {len(raw_node)}"
-            )
-        prim_key = next(iter(raw_node))
-        if prim_key == "weights":
-            return _compile_weights(schema_node, raw_node["weights"], location)
-        if prim_key == "uniform":
-            return _compile_uniform(schema_node, raw_node["uniform"], location)
-        if prim_key == "truncnorm":
-            return _compile_truncnorm(
-                schema_node, raw_node["truncnorm"], location
-            )
-        if prim_key == "lognorm":
-            return _compile_lognorm(schema_node, raw_node["lognorm"], location)
-        if prim_key == "exp":
-            return _compile_exp(schema_node, raw_node["exp"], location)
-        if prim_key == "triangular":
-            return _compile_triangular(
-                schema_node, raw_node["triangular"], location
-            )
-        if prim_key == "geometric":
-            return _compile_geometric(
-                schema_node, raw_node["geometric"], location
-            )
-        raise ValueError(
-            f"Unknown leaf primitive {prim_key!r} at {location!r}"
-        )
-
-    val = schema_node.validate_value(raw_node)
-    return ConstantSpec(value=val)
+    return _compile_leaf(schema_node, raw_node, location)
 
 
 def _resolve_node(

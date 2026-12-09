@@ -8,6 +8,7 @@ import pytest
 
 from stochstruct.algorithms import (
     PROB_MAX,
+    allocate_quotas,
     ceil_to_float,
     floor_to_float,
     normal_cdf,
@@ -75,70 +76,70 @@ class TestSampleConstant:
         assert all(type(x) is float for x in float_seq)
 
 
-class TestSampleWeights:
-    def test_single_candidate(self) -> None:
-        rng = random.Random(123)
-        assert sample_weights(["only"], [1.0], 1, rng) == ["only"]
-        assert sample_weights(["only"], [1.0], 7, rng) == ["only"] * 7
+class TestAllocateQuotas:
+    def test_single_prob_and_zero_remainder(self) -> None:
+        assert allocate_quotas([1.0], 1, random.Random(1)) == [1]
+        assert allocate_quotas([1.0], 7, random.Random(1)) == [7]
+        for seed in range(10):
+            assert allocate_quotas([0.25, 0.5, 0.25], 12, random.Random(seed)) == [
+                3,
+                6,
+                3,
+            ]
 
-    def test_exact_integer_expectations_zero_remainder(self) -> None:
-        candidates = ["a", "b", "c"]
-        probs = [0.25, 0.5, 0.25]
-        for seed in range(20):
-            seq = sample_weights(candidates, probs, 12, random.Random(seed))
-            assert len(seq) == 12
-            assert seq == ["a"] * 3 + ["b"] * 6 + ["c"] * 3
-
-    def test_quota_bound_and_length_across_seeds(self) -> None:
-        candidates = ["warm", "cool", "neutral"]
-        probs = [3 / 6, 2 / 6, 1 / 6]
-        for n in (1, 2, 5, 10, 17, 100):
-            for seed in range(30):
-                seq = sample_weights(candidates, probs, n, random.Random(seed))
-                assert len(seq) == n
-                counts = Counter(seq)
-                for cand, p in zip(candidates, probs):
-                    expected = n * p
-                    q = math.floor(expected)
-                    c = counts[cand]
-                    assert c in (q, q + 1)
-                    assert abs(c - expected) < 1.0 + 1e-12
-
-    def test_unbiasedness_across_many_seeds(self) -> None:
-        candidates = ["a", "b", "c", "d"]
+    def test_quota_bounds_sum_and_unbiasedness(self) -> None:
         probs = [0.13, 0.27, 0.41, 0.19]
+        for n in (1, 2, 5, 11, 37):
+            for seed in range(25):
+                quotas = allocate_quotas(probs, n, random.Random(seed))
+                assert len(quotas) == len(probs)
+                assert sum(quotas) == n
+                for q, p in zip(quotas, probs):
+                    base = math.floor(n * p)
+                    assert q in (base, base + 1)
+
         n = 11
         trials = 4000
-        totals = Counter[str]()
+        totals = [0] * len(probs)
         for seed in range(trials):
-            totals.update(sample_weights(candidates, probs, n, random.Random(seed)))
-
-        for cand, p in zip(candidates, probs):
-            empirical_mean = totals[cand] / trials
-            expected = n * p
-            assert empirical_mean == pytest.approx(expected, abs=0.04)
+            for idx, q in enumerate(allocate_quotas(probs, n, random.Random(seed))):
+                totals[idx] += q
+        for total, p in zip(totals, probs):
+            assert total / trials == pytest.approx(n * p, abs=0.04)
 
     def test_many_tiny_remainders_and_floating_point_sum(self) -> None:
         m = 100
-        candidates = list(range(m))
         probs = [1.0 / m] * m
 
         for n in (1, 7, 53, 100, 137):
-            seq = sample_weights(candidates, probs, n, random.Random(n))
-            assert len(seq) == n
-            counts = Counter(seq)
-            for cand, p in zip(candidates, probs):
-                q = math.floor(n * p)
-                assert counts[cand] in (q, q + 1)
+            quotas = allocate_quotas(probs, n, random.Random(n))
+            assert sum(quotas) == n
+            for q, p in zip(quotas, probs):
+                base = math.floor(n * p)
+                assert q in (base, base + 1)
 
         # Repeated 1/7 probabilities where float sum can slightly differ from 1.0
-        seven_cands = list(range(7))
         seven_probs = [1.0 / 7.0] * 7
         for seed in range(50):
-            seq = sample_weights(seven_cands, seven_probs, 10, random.Random(seed))
-            assert len(seq) == 10
-            counts = Counter(seq)
-            assert all(counts[c] in (1, 2) for c in seven_cands)
+            quotas = allocate_quotas(seven_probs, 10, random.Random(seed))
+            assert sum(quotas) == 10
+            assert all(q in (1, 2) for q in quotas)
+
+
+class TestSampleWeights:
+    def test_candidate_expansion_order_and_zero_quota_omission(self) -> None:
+        candidates = ["a", "b", "c"]
+        probs = [0.25, 0.5, 0.25]
+        seq = sample_weights(candidates, probs, 12, random.Random(0))
+        assert seq == ["a"] * 3 + ["b"] * 6 + ["c"] * 3
+
+        # Matches allocate_quotas on the same RNG stream and omits zero-quota entries
+        probs_frac = [0.13, 0.27, 0.41, 0.19]
+        cands = ["w", "x", "y", "z"]
+        for n in (1, 2, 11):
+            quotas = allocate_quotas(probs_frac, n, random.Random(42))
+            expected = [c for c, q in zip(cands, quotas) for _ in range(q)]
+            assert sample_weights(cands, probs_frac, n, random.Random(42)) == expected
 
     def test_deterministic_and_preserves_candidate_order(self) -> None:
         candidates = ["first", "second", "third"]

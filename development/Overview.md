@@ -18,7 +18,7 @@
 - **外部参数树复用 `Schema`**：将非空 `param_schemas` 按参数名合成为一棵统一的 `Schema`，使谓词路径寻址直接复用 `Schema` 的标准路径解析。
 - **叶子值域规则三处复用**：`schema.py` 中的叶子节点封装单值校验与边界元数据，供 `Struct` 实例校验、`predicate` 叶子条件校验以及 `distribution` 采样原语校验共同调用。
 - **树骨架与叶子顺序复用**：`Schema` 在编译期确定树拓扑与 `0 .. d-1` 的固定叶子顺序，贯穿 `Distribution` 同构编译、`Sampler` 分支路由收集生效原语及采样结果列转行组装 `Struct`。
-- **底层工具收口复用**：三个类的 `from_yaml` 共用 `_common.py` 的 YAML 顶层映射读取，全局标量、数值边界、字符串键映射及键集合比对共用 `_common.py` 校验函数；`distribution.py` 与 `algorithms.py` 共用同一分布数值与定向舍入工具。
+- **底层工具收口复用**：三个类的 `from_yaml` 共用 `_common.py` 的 YAML 顶层映射读取，全局标量、数值边界、字符串键映射及键集合比对共用 `_common.py` 校验函数；`distribution.py` 与 `algorithms.py` 共用同一分布数值与定向舍入工具；`algorithms.py` 的 `sample_weights` 与 `sampler.py` 的 `mixture` 子分量采样共用同一无偏随机配额分配函数。
 
 
 ## 公共基础与内置异常约定

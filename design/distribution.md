@@ -93,10 +93,10 @@ $$P(X_i = k) = F_{\text{tri}}(k + 0.5; a, b, c) - F_{\text{tri}}(k - 0.5; a, b, 
 $$P(X_i = k) = \frac{(1 - p)^j p}{1 - (1 - p)^{N + 1}}$$
 
 ### 混合分布（`mixture`）
-语法：`{ mixture: [ { weight: <weight_1>, dist: <DistributionNode_1> }, ... ] }`
+语法：`{ mixture: [ { weight: <weight_1>, dist: <BasePrimitive_1> }, ... ] }`
 
-- **参数**：`mixture` 为非空列表；每一项为仅含 `weight` 与 `dist` 两个键的映射，其中权重 $w_j$ 为满足 $w_j \ge 0$ 的有限实数，总和 $W = \sum_j w_j > 0$ 且在双精度下有限；每个 `dist` 递归符合当前叶子 `Schema` 位置的 `Distribution` 语法（可为与该叶子类型兼容的任意采样原语、嵌套 `mixture` 或叶子位置的条件分支），全部子分量均须通过静态校验。
-- **语义**：设归一化分量概率为 $p_j = \dfrac{w_j}{W}$，当前外部参数下第 $j$ 个子分量解析得到的叶子分布为 $P_j$，则 $P(X_i \in A) = \sum_j p_j P_j(X_i \in A)$。
+- **参数**：`mixture` 为非空列表；每一项为含 `weight` 与 `dist` 两个键的映射，其中权重 $w_j$ 为满足 $w_j \ge 0$ 的有限实数，总和 $W = \sum_j w_j > 0$ 且在双精度下有限；每个 `dist` 为与当前叶子 `Schema` 类型兼容的基础采样原语（标量常数、`weights`、`uniform`、`truncnorm`、`lognorm`、`exp`、`triangular` 或 `geometric`），全部子分量均须通过静态校验。
+- **语义**：设归一化分量概率为 $p_j = \dfrac{w_j}{W}$，第 $j$ 个子分量定义的单变量分布为 $P_j$，则 $P(X_i \in A) = \sum_j p_j P_j(X_i \in A)$。
 
 
 ## 外部参数条件分支（`when` / `then` / `default`）

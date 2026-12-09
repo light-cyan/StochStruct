@@ -21,6 +21,7 @@ from stochstruct.distribution import (
     GroupDistNode,
     IntUniformSpec,
     LogNormSpec,
+    MixtureSpec,
     TriangularSpec,
     TruncNormSpec,
     WeightsSpec,
@@ -1620,4 +1621,215 @@ class TestNewPrimitivesCompilation:
             Distribution(
                 Schema({"x": {"type": "int"}}),
                 DistributionSpec({"x": {"geometric": {"p": 1e-308}}}),
+            )
+
+    def test_mixture_valid_all_leaf_types_zero_weight_and_branches(self) -> None:
+        schema = Schema(
+            {
+                "b": {"type": "bool"},
+                "e": {"type": "enum", "values": ["a", "b", "c"]},
+                "i": {"type": "int", "min": 0, "max": 20},
+                "f": {"type": "float", "min": 0.0, "max": 100.0},
+                "mixture": {"type": "int", "min": 0, "max": 5},
+            }
+        )
+        param_schema = Schema({"high": {"type": "bool"}})
+        dist = Distribution(
+            schema,
+            DistributionSpec(
+                {
+                    "b": {
+                        "mixture": [
+                            {"weight": 0, "dist": False},
+                            {"weight": 3, "dist": True},
+                            {"weight": 1.0, "dist": {"weights": {True: 1, False: 1}}},
+                        ]
+                    },
+                    "e": {
+                        "mixture": [
+                            {"weight": 2, "dist": "a"},
+                            {"weight": 3, "dist": {"weights": {"b": 1, "c": 2}}},
+                        ]
+                    },
+                    "i": {
+                        "mixture": [
+                            {"weight": 1, "dist": {"uniform": {"min": 0, "max": 5}}},
+                            {"weight": 0.0, "dist": {"geometric": {"p": 0.5, "max": 10}}},
+                            {"weight": 3, "dist": {"triangular": {"min": 10, "max": 20, "mode": 15}}},
+                        ]
+                    },
+                    "f": [
+                        {
+                            "when": {"ctx.high": True},
+                            "then": {
+                                "mixture": [
+                                    {"weight": 1, "dist": 50.0},
+                                    {"weight": 1, "dist": {"exp": {"rate": 0.2, "max": 100.0}}},
+                                ]
+                            },
+                        },
+                        {
+                            "default": {
+                                "mixture": [
+                                    {"weight": 1, "dist": {"uniform": {"min": 0.0, "max": 10.0}}},
+                                    {"weight": 3, "dist": {"lognorm": {"mean": 1.0, "std": 0.5, "max": 100.0}}},
+                                ]
+                            }
+                        },
+                    ],
+                    "mixture": 2,
+                }
+            ),
+            param_schemas={"ctx": param_schema},
+        )
+
+        high_leaves = dist._resolve_leaves({"ctx": Struct(param_schema, {"high": True})})
+        assert isinstance(high_leaves[0], MixtureSpec)
+        assert high_leaves[0].probs == pytest.approx((0.75, 0.25))
+        assert high_leaves[0].components == (
+            ConstantSpec(value=True),
+            WeightsSpec(candidates=(True, False), probs=(0.5, 0.5)),
+        )
+        assert isinstance(high_leaves[1], MixtureSpec)
+        assert high_leaves[1].probs == pytest.approx((0.4, 0.6))
+        assert isinstance(high_leaves[2], MixtureSpec)
+        assert high_leaves[2].probs == pytest.approx((0.25, 0.75))
+        assert isinstance(high_leaves[2].components[0], IntUniformSpec)
+        assert isinstance(high_leaves[2].components[1], TriangularSpec)
+        assert isinstance(high_leaves[3], MixtureSpec)
+        assert high_leaves[3].probs == pytest.approx((0.5, 0.5))
+        assert isinstance(high_leaves[3].components[0], ConstantSpec)
+        assert isinstance(high_leaves[3].components[1], ExpSpec)
+        assert high_leaves[4] == ConstantSpec(value=2)
+
+        low_leaves = dist._resolve_leaves({"ctx": Struct(param_schema, {"high": False})})
+        assert isinstance(low_leaves[3], MixtureSpec)
+        assert low_leaves[3].probs == pytest.approx((0.25, 0.75))
+        assert isinstance(low_leaves[3].components[0], FloatUniformSpec)
+        assert isinstance(low_leaves[3].components[1], LogNormSpec)
+
+    def test_mixture_validation_errors(self) -> None:
+        int_s = Schema({"x": {"type": "int", "min": 0, "max": 10}})
+        float_s = Schema({"x": {"type": "float", "min": 0.0, "max": 10.0}})
+        param_s = {"p": Schema({"flag": {"type": "bool"}})}
+
+        # Non-list or list subclass
+        for bad in ({}, None, 1, "mix", _ListSub([{"weight": 1, "dist": 1}])):
+            with pytest.raises(TypeError):
+                Distribution(int_s, DistributionSpec({"x": {"mixture": bad}}))
+        # Empty list
+        with pytest.raises(ValueError, match="non-empty"):
+            Distribution(int_s, DistributionSpec({"x": {"mixture": []}}))
+
+        # Entry non-dict, dict subclass, non-str key, missing/extra keys
+        for bad_entry in (1, None, _DictSub({"weight": 1, "dist": 1}), {1: 1, "dist": 1}):
+            with pytest.raises(TypeError):
+                Distribution(int_s, DistributionSpec({"x": {"mixture": [bad_entry]}}))
+        with pytest.raises(ValueError, match="missing keys"):
+            Distribution(int_s, DistributionSpec({"x": {"mixture": [{"weight": 1}]}}))
+        with pytest.raises(ValueError, match="unexpected keys"):
+            Distribution(
+                int_s,
+                DistributionSpec({"x": {"mixture": [{"weight": 1, "dist": 1, "extra": 0}]}}),
+            )
+
+        # Invalid weight types and values
+        for bad_w in (True, False, "1", None, _IntSub(1), _FloatSub(1.0)):
+            with pytest.raises(TypeError):
+                Distribution(
+                    int_s, DistributionSpec({"x": {"mixture": [{"weight": bad_w, "dist": 1}]}})
+                )
+        for bad_w in (-1, -0.1, math.nan, math.inf, -math.inf, 10**400):
+            with pytest.raises(ValueError):
+                Distribution(
+                    int_s, DistributionSpec({"x": {"mixture": [{"weight": bad_w, "dist": 1}]}})
+                )
+        with pytest.raises(ValueError, match="Total weight"):
+            Distribution(
+                int_s,
+                DistributionSpec(
+                    {"x": {"mixture": [{"weight": 0, "dist": 1}, {"weight": 0.0, "dist": 2}]}}
+                ),
+            )
+        with pytest.raises(ValueError, match="overflows float"):
+            Distribution(
+                int_s,
+                DistributionSpec(
+                    {
+                        "x": {
+                            "mixture": [
+                                {"weight": 1e308, "dist": 1},
+                                {"weight": 1e308, "dist": 2},
+                            ]
+                        }
+                    }
+                ),
+            )
+
+        # Zero-weight component still statically validated
+        with pytest.raises(ValueError):
+            Distribution(
+                int_s,
+                DistributionSpec(
+                    {"x": {"mixture": [{"weight": 1, "dist": 5}, {"weight": 0, "dist": 99}]}}
+                ),
+            )
+
+        # Incompatible base primitive inside dist
+        with pytest.raises(ValueError, match="not supported"):
+            Distribution(
+                float_s,
+                DistributionSpec({"x": {"mixture": [{"weight": 1, "dist": {"weights": {1.0: 1}}}]}}),
+            )
+
+        # Nested mixture and inner conditional branch list rejected
+        with pytest.raises(ValueError, match="Unknown leaf primitive"):
+            Distribution(
+                int_s,
+                DistributionSpec(
+                    {
+                        "x": {
+                            "mixture": [
+                                {
+                                    "weight": 1,
+                                    "dist": {"mixture": [{"weight": 1, "dist": 1}]},
+                                }
+                            ]
+                        }
+                    }
+                ),
+            )
+        with pytest.raises(TypeError):
+            Distribution(
+                int_s,
+                DistributionSpec(
+                    {
+                        "x": {
+                            "mixture": [
+                                {
+                                    "weight": 1,
+                                    "dist": [
+                                        {"when": {"p.flag": True}, "then": 1},
+                                        {"default": 2},
+                                    ],
+                                }
+                            ]
+                        }
+                    }
+                ),
+                param_schemas=param_s,
+            )
+
+        # Multi-key leaf dict containing mixture rejected
+        with pytest.raises(ValueError, match="exactly one key"):
+            Distribution(
+                int_s,
+                DistributionSpec(
+                    {
+                        "x": {
+                            "mixture": [{"weight": 1, "dist": 1}],
+                            "uniform": {"min": 0, "max": 5},
+                        }
+                    }
+                ),
             )

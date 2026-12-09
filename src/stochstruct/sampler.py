@@ -11,6 +11,7 @@ from stochstruct._common import (
     validate_str_dict,
 )
 from stochstruct.algorithms import (
+    allocate_quotas,
     sample_constant,
     sample_exp,
     sample_geometric,
@@ -23,6 +24,7 @@ from stochstruct.algorithms import (
     shuffle_sequence,
 )
 from stochstruct.distribution import (
+    BaseLeafSpec,
     ConstantSpec,
     Distribution,
     ExpSpec,
@@ -30,11 +32,93 @@ from stochstruct.distribution import (
     GeometricSpec,
     IntUniformSpec,
     LogNormSpec,
+    MixtureSpec,
     TriangularSpec,
     TruncNormSpec,
     WeightsSpec,
 )
 from stochstruct.struct import Struct
+
+
+def _sample_base_leaf(
+    spec: BaseLeafSpec,
+    n: int,
+    rng: random.Random,
+) -> list[Any]:
+    """Generate an unshuffled length-n sequence for a compiled base leaf spec."""
+    if isinstance(spec, ConstantSpec):
+        return sample_constant(spec.value, n)
+    if isinstance(spec, WeightsSpec):
+        return sample_weights(spec.candidates, spec.probs, n, rng)
+    if isinstance(spec, IntUniformSpec):
+        return sample_uniform_int(spec.min_bound, spec.max_bound, n, rng)
+    if isinstance(spec, FloatUniformSpec):
+        return sample_uniform_float(
+            spec.a,
+            spec.b,
+            spec.min_bound,
+            spec.max_bound,
+            n,
+            rng,
+        )
+    if isinstance(spec, TruncNormSpec):
+        return sample_truncnorm(
+            spec.mean,
+            spec.std,
+            spec.cdf_a,
+            spec.cdf_b,
+            spec.min_bound,
+            spec.max_bound,
+            spec.is_int,
+            n,
+            rng,
+        )
+    if isinstance(spec, LogNormSpec):
+        return sample_lognorm(
+            spec.mean,
+            spec.std,
+            spec.cdf_a,
+            spec.cdf_b,
+            spec.min_bound,
+            spec.max_bound,
+            spec.is_int,
+            n,
+            rng,
+        )
+    if isinstance(spec, ExpSpec):
+        return sample_exp(
+            spec.a,
+            spec.rate,
+            spec.trunc_factor,
+            spec.min_bound,
+            spec.max_bound,
+            spec.is_int,
+            n,
+            rng,
+        )
+    if isinstance(spec, TriangularSpec):
+        return sample_triangular(
+            spec.a,
+            spec.b,
+            spec.mode,
+            spec.p_c,
+            spec.min_bound,
+            spec.max_bound,
+            spec.is_int,
+            n,
+            rng,
+        )
+    if isinstance(spec, GeometricSpec):
+        return sample_geometric(
+            spec.min_bound,
+            spec.p,
+            spec.log_q,
+            spec.span,
+            spec.trunc_factor,
+            n,
+            rng,
+        )
+    raise TypeError(f"Unsupported compiled leaf spec: {type(spec).__name__}")
 
 
 class Sampler:
@@ -106,84 +190,14 @@ class Sampler:
 
         columns: list[list[Any]] = []
         for spec in leaf_specs:
-            if isinstance(spec, ConstantSpec):
-                col: list[Any] = sample_constant(spec.value, n)
-            elif isinstance(spec, WeightsSpec):
-                col = sample_weights(spec.candidates, spec.probs, n, self._rng)
-            elif isinstance(spec, IntUniformSpec):
-                col = sample_uniform_int(
-                    spec.min_bound, spec.max_bound, n, self._rng
-                )
-            elif isinstance(spec, FloatUniformSpec):
-                col = sample_uniform_float(
-                    spec.a,
-                    spec.b,
-                    spec.min_bound,
-                    spec.max_bound,
-                    n,
-                    self._rng,
-                )
-            elif isinstance(spec, TruncNormSpec):
-                col = sample_truncnorm(
-                    spec.mean,
-                    spec.std,
-                    spec.cdf_a,
-                    spec.cdf_b,
-                    spec.min_bound,
-                    spec.max_bound,
-                    spec.is_int,
-                    n,
-                    self._rng,
-                )
-            elif isinstance(spec, LogNormSpec):
-                col = sample_lognorm(
-                    spec.mean,
-                    spec.std,
-                    spec.cdf_a,
-                    spec.cdf_b,
-                    spec.min_bound,
-                    spec.max_bound,
-                    spec.is_int,
-                    n,
-                    self._rng,
-                )
-            elif isinstance(spec, ExpSpec):
-                col = sample_exp(
-                    spec.a,
-                    spec.rate,
-                    spec.trunc_factor,
-                    spec.min_bound,
-                    spec.max_bound,
-                    spec.is_int,
-                    n,
-                    self._rng,
-                )
-            elif isinstance(spec, TriangularSpec):
-                col = sample_triangular(
-                    spec.a,
-                    spec.b,
-                    spec.mode,
-                    spec.p_c,
-                    spec.min_bound,
-                    spec.max_bound,
-                    spec.is_int,
-                    n,
-                    self._rng,
-                )
-            elif isinstance(spec, GeometricSpec):
-                col = sample_geometric(
-                    spec.min_bound,
-                    spec.p,
-                    spec.log_q,
-                    spec.span,
-                    spec.trunc_factor,
-                    n,
-                    self._rng,
-                )
+            if isinstance(spec, MixtureSpec):
+                quotas = allocate_quotas(spec.probs, n, self._rng)
+                col: list[Any] = []
+                for comp_spec, quota in zip(spec.components, quotas):
+                    if quota > 0:
+                        col.extend(_sample_base_leaf(comp_spec, quota, self._rng))
             else:
-                raise TypeError(
-                    f"Unsupported compiled leaf spec: {type(spec).__name__}"
-                )
+                col = _sample_base_leaf(spec, n, self._rng)
             columns.append(col)
 
         for col in columns:

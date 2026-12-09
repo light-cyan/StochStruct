@@ -416,3 +416,72 @@ class TestSamplerSampleN:
             assert type(item["geo_bounded"]) is int and 2 <= item["geo_bounded"] <= 10
             assert type(item["geo_open"]) is int and item["geo_open"] >= 0
             assert item["geo_const"] == 3
+
+    def test_mixture_end_to_end_quotas_shuffling_and_unbiasedness(self) -> None:
+        schema = Schema(
+            {
+                "b": {"type": "bool"},
+                "e": {"type": "enum", "values": ["a", "b", "c"]},
+                "i": {"type": "int", "min": 0, "max": 100},
+                "f": {"type": "float", "min": 0.0, "max": 100.0},
+            }
+        )
+        spec = DistributionSpec(
+            {
+                "b": {
+                    "mixture": [
+                        {"weight": 0, "dist": False},
+                        {"weight": 1, "dist": True},
+                    ]
+                },
+                "e": {
+                    "mixture": [
+                        {"weight": 1, "dist": "a"},
+                        {"weight": 3, "dist": {"weights": {"b": 1, "c": 2}}},
+                    ]
+                },
+                "i": {
+                    "mixture": [
+                        {"weight": 3, "dist": {"uniform": {"min": 0, "max": 10}}},
+                        {"weight": 7, "dist": {"uniform": {"min": 90, "max": 100}}},
+                    ]
+                },
+                "f": {
+                    "mixture": [
+                        {"weight": 0.0, "dist": 50.0},
+                        {"weight": 0.3, "dist": {"uniform": {"min": 0.0, "max": 1.0}}},
+                        {"weight": 0.7, "dist": {"uniform": {"min": 10.0, "max": 11.0}}},
+                    ]
+                },
+            }
+        )
+        dist = Distribution(schema, spec)
+
+        # Deterministic reproducibility & domain/zero-weight compliance
+        s1 = Sampler(dist, seed=2026).sample_n(100)
+        s2 = Sampler(dist, seed=2026).sample_n(100)
+        assert [x.to_dict() for x in s1] == [x.to_dict() for x in s2]
+        assert all(item["b"] is True for item in s1)
+        assert all(item["e"] in ("a", "b", "c") for item in s1)
+        assert all(item["f"] != 50.0 for item in s1)
+
+        # Exact quota matching on disjoint components and column-level shuffling
+        f_vals = [item["f"] for item in s1]
+        low_count = sum(1 for v in f_vals if v <= 1.0)
+        high_count = sum(1 for v in f_vals if v >= 10.0)
+        assert low_count == 30 and high_count == 70
+        # Shuffled column mixes components across row positions
+        assert not all(v <= 1.0 for v in f_vals[:30])
+
+        # Unbiased component quota expectation across seeds when n * p is fractional
+        n = 11
+        trials = 1000
+        low_total = 0
+        for seed in range(trials):
+            batch = Sampler(dist, seed=seed).sample_n(n)
+            c_low = sum(1 for item in batch if item["i"] <= 10)
+            c_high = sum(1 for item in batch if item["i"] >= 90)
+            assert c_low + c_high == n
+            assert c_low in (3, 4)
+            low_total += c_low
+        assert low_total / trials == pytest.approx(n * 0.3, abs=0.05)

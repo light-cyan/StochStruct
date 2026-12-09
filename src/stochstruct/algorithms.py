@@ -44,13 +44,12 @@ def sample_constant(value: T, n: int) -> list[T]:
     return [value] * n
 
 
-def sample_weights(
-    candidates: Sequence[T],
+def allocate_quotas(
     probs: Sequence[float],
     n: int,
     rng: random.Random,
-) -> list[T]:
-    """Sample a length-n sequence via unbiased randomized quota matching."""
+) -> list[int]:
+    """Allocate unbiased integer quotas summing to n for normalized probabilities."""
     quotas: list[int] = []
     remainders: list[float] = []
     positive_indices: list[int] = []
@@ -86,6 +85,17 @@ def sample_weights(
             quotas[positive_indices[k]] += 1
             k += 1
 
+    return quotas
+
+
+def sample_weights(
+    candidates: Sequence[T],
+    probs: Sequence[float],
+    n: int,
+    rng: random.Random,
+) -> list[T]:
+    """Sample a length-n sequence via unbiased randomized quota matching."""
+    quotas = allocate_quotas(probs, n, rng)
     result: list[T] = []
     for candidate, count in zip(candidates, quotas):
         if count > 0:
