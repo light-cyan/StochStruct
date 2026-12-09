@@ -6,6 +6,7 @@ build-backend = "hatchling.build"
 name = "stochstruct"
 version = "0.1.0"
 description = "Structured random sampling engine over fixed-topology field trees."
+readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "pyyaml>=6.0",

@@ -85,16 +85,14 @@ After all development in the current phase is complete, archive the previous pha
 ### Architecture and Modules
 > Describe the system's overall structure, principal components, their responsibilities and relationships, and key boundaries and contracts.
 
-The engine is organized as a unidirectional pipeline of five core objects:
-- `Schema`: Defines a fixed-topology tree of internal grouping nodes and typed leaf nodes (`bool`, `enum`, `int`, `float`) with domain constraints. Constructed via `Schema(data: dict)` or `Schema.from_yaml(filename)`.
-- `DistributionSpec`: Encapsulates the raw distribution specification tree. Constructed via `DistributionSpec(data: dict)` or `DistributionSpec.from_yaml(filename)`.
-- `Distribution`: Constructed via `Distribution(schema: Schema, spec: DistributionSpec, param_schemas: dict[str, Schema] | None = None)`. Merges non-empty `param_schemas` into a unified external parameter schema tree, performs static validation of tree isomorphism, predicates (`all`, `any`, `not`, leaf conditions), bounds, and numerical validity, and precompiles all univariate leaf distributions (scalar constants, `weights`, `truncnorm`) across all `when`/`then`/`default` conditional branches.
-- `Struct`: Immutable structured data entity bound to a `Schema` and validated against its domain constraints, used for both external parameter inputs and sampling outputs. Constructed via `Struct(schema: Schema, data: dict)` or `Struct.from_yaml(schema: Schema, filename)`, supporting read-only hierarchical indexing (returning child `Struct` instances for internal groups), `.schema`, and `.to_dict()`.
-- `Sampler`: Stateful sampler constructed via `Sampler(distribution: Distribution, seed: int = 0)` with an internal `random.Random` stream, providing `set_seed(seed)`, `set_params(params: dict[str, Struct])`, and `sample_n(n) -> list[Struct]`. Evaluates conditional branches top-down against bound parameters and generates unbiased batches using constant expansion, unbiased randomized quota (`weights`), and equal-probability stratified jittering (`truncnorm`), followed by per-leaf Fisher-Yates shuffling.
+The engine is a unidirectional pipeline of five public objects:
+- `Schema`: Fixed-topology tree of grouping nodes and typed leaf domains (`bool`, `enum`, `int`, `float`).
+- `DistributionSpec`: Raw distribution specification tree.
+- `Distribution`: Validates schema/spec compatibility, external parameter schemas, and predicates, and precompiles conditional leaf distributions.
+- `Struct`: Immutable schema-validated data entity used for external parameters and sampled outputs.
+- `Sampler`: Stateful batch sampler that evaluates conditional branches against bound parameters and generates unbiased `Struct` batches.
 
-Internally, `src/stochstruct/` is structured as a bottom-up DAG of modules: `_common.py` (identifier/path validation, strict scalar/bounds/key-set validators, YAML dict loader), `algorithms.py` (stateless standard normal numerics, float bound rounding helpers, and univariate batch sampling/shuffling algorithms), `schema.py` (immutable schema tree, lazy leaf path index, leaf validators, equality, and `param_schemas` merger), `struct.py` (immutable `Struct` entity and column-to-row batch assembly), `predicate.py` (static external parameter predicate compiler and short-circuit evaluator, depending at runtime only on `_common` and `schema`), `distribution.py` (`DistributionSpec`, recursive branch/group/leaf compiler, and top-down leaf resolution), `sampler.py` (stateful `Sampler`), and `__init__.py` (public API exports). All validation and runtime errors use built-in Python exceptions (`TypeError`, `ValueError`, `KeyError`, `RuntimeError`).
-
-Identifiers for schema groups, leaf fields, and `param_schemas` keys match `^[A-Za-z_][A-Za-z0-9_]*$` and exclude the reserved keyword `type`. Tree paths join identifiers with `.` (external parameter leaf paths use `<param_name>.<leaf_path>`).
+Internally, `src/stochstruct/` is a bottom-up DAG (`_common`, `algorithms`, `schema`, `struct`, `predicate`, `distribution`, `sampler`, `__init__`), using built-in Python exceptions (`TypeError`, `ValueError`, `KeyError`, `RuntimeError`) for validation and runtime errors.
 
 ### Module and Documentation Entry Points
 > List source module paths, key files, and documentation entry points.
@@ -119,6 +117,6 @@ Identifiers for schema groups, leaf fields, and `param_schemas` keys match `^[A-
 ### Development Progress
 > Record progress within the current phase, including completed work, work in progress, the current focus, and next steps.
 
-- Completed: Design specifications in `design/`, implementation documentation in `development/`, Python 3.12 package scaffolding, core module implementation in `src/stochstruct/`, developer unit and topic tests (`tests/src/`, `tests/topics/`, 399 tests), independent acceptance tests (`tests/acceptance/`, 133 tests), and `Simplifier` review and cleanup across `src/stochstruct/`, `tests/src/`, and `development/`; all 532 tests pass (`uv run pytest`).
-- Current focus: Current-phase implementation, acceptance verification, and code/documentation simplification are complete.
-- Next steps: End-user documentation (`README.md` / `docs/`) or phase completion commit and archival as instructed by the user.
+- Completed: Core engine implementation (`src/stochstruct/`), design/implementation docs (`design/`, `development/`), and all 532 tests (`tests/src/`, `tests/topics/`, `tests/acceptance/`).
+- Current focus: Current-phase development, testing, and simplification are complete.
+- Next steps: End-user documentation (`README.md` / `docs/`) or phase commit and archival.
