@@ -15,9 +15,14 @@ from stochstruct.distribution import (
     ConstantSpec,
     Distribution,
     DistributionSpec,
-    FloatTruncNormSpec,
+    ExpSpec,
+    FloatUniformSpec,
+    GeometricSpec,
     GroupDistNode,
-    IntTruncNormSpec,
+    IntUniformSpec,
+    LogNormSpec,
+    TriangularSpec,
+    TruncNormSpec,
     WeightsSpec,
 )
 from stochstruct.schema import Schema
@@ -237,13 +242,14 @@ class TestDesignExampleAndBranchResolution:
             )
         )
         assert len(leaves_b1_tier) == schema._leaf_count == 7
-        assert leaves_b1_tier[0] == IntTruncNormSpec(
+        assert leaves_b1_tier[0] == TruncNormSpec(
             mean=6.0,
             std=2.0,
             cdf_a=normal_cdf((0.5 - 6.0) / 2.0),
             cdf_b=normal_cdf((12.5 - 6.0) / 2.0),
             min_bound=1,
             max_bound=12,
+            is_int=True,
         )
         assert leaves_b1_tier[1] == WeightsSpec(
             candidates=("warm", "cool", "neutral"),
@@ -258,21 +264,23 @@ class TestDesignExampleAndBranchResolution:
             probs=(1.0 / 5.0, 3.0 / 5.0, 1.0 / 5.0),
         )
         assert leaves_b1_tier[4] == ConstantSpec(value=True)
-        assert leaves_b1_tier[5] == FloatTruncNormSpec(
+        assert leaves_b1_tier[5] == TruncNormSpec(
             mean=5.0,
             std=1.5,
             cdf_a=normal_cdf((0.5 - 5.0) / 1.5),
             cdf_b=normal_cdf((10.0 - 5.0) / 1.5),
             min_bound=0.5,
             max_bound=10.0,
+            is_int=False,
         )
-        assert leaves_b1_tier[6] == FloatTruncNormSpec(
+        assert leaves_b1_tier[6] == TruncNormSpec(
             mean=0.0,
             std=4.0,
             cdf_a=0.0,
             cdf_b=1.0,
             min_bound=None,
             max_bound=None,
+            is_int=False,
         )
 
         # Branch 1 via temperature <= 5.0 and indoor == False
@@ -289,13 +297,14 @@ class TestDesignExampleAndBranchResolution:
                 base_params, tier="large", temperature=25.0, indoor=True
             )
         )
-        assert leaves_b2[5] == FloatTruncNormSpec(
+        assert leaves_b2[5] == TruncNormSpec(
             mean=30.0,
             std=5.0,
             cdf_a=normal_cdf((10.0 - 30.0) / 5.0),
             cdf_b=normal_cdf((50.0 - 30.0) / 5.0),
             min_bound=10.0,
             max_bound=50.0,
+            is_int=False,
         )
 
         # Default branch
@@ -304,13 +313,14 @@ class TestDesignExampleAndBranchResolution:
                 base_params, tier="medium", temperature=20.0, indoor=True
             )
         )
-        assert leaves_default[5] == FloatTruncNormSpec(
+        assert leaves_default[5] == TruncNormSpec(
             mean=15.0,
             std=3.0,
             cdf_a=normal_cdf((0.5 - 15.0) / 3.0),
             cdf_b=normal_cdf((50.0 - 15.0) / 3.0),
             min_bound=0.5,
             max_bound=50.0,
+            is_int=False,
         )
 
     def test_group_level_and_nested_branches_and_first_match(self) -> None:
@@ -410,21 +420,49 @@ class TestDesignExampleAndBranchResolution:
     def test_compiled_nodes_are_frozen(self) -> None:
         c = ConstantSpec(value=1)
         w = WeightsSpec(candidates=(1,), probs=(1.0,))
-        t = IntTruncNormSpec(
+        ui = IntUniformSpec(min_bound=0, max_bound=1)
+        uf = FloatUniformSpec(a=0.0, b=1.0, min_bound=0.0, max_bound=1.0)
+        t = TruncNormSpec(
             mean=0.0,
             std=1.0,
             cdf_a=0.0,
             cdf_b=1.0,
             min_bound=None,
             max_bound=None,
+            is_int=True,
         )
-        tf = FloatTruncNormSpec(
+        ln = LogNormSpec(
             mean=0.0,
             std=1.0,
             cdf_a=0.0,
             cdf_b=1.0,
-            min_bound=None,
+            min_bound=0.0,
             max_bound=None,
+            is_int=False,
+        )
+        ex = ExpSpec(
+            a=0.0,
+            rate=1.0,
+            trunc_factor=-1.0,
+            min_bound=0.0,
+            max_bound=None,
+            is_int=False,
+        )
+        tr = TriangularSpec(
+            a=0.0,
+            b=2.0,
+            mode=1.0,
+            p_c=0.5,
+            min_bound=0.0,
+            max_bound=2.0,
+            is_int=False,
+        )
+        geo = GeometricSpec(
+            min_bound=0,
+            p=0.5,
+            log_q=math.log1p(-0.5),
+            span=None,
+            trunc_factor=-1.0,
         )
         g = GroupDistNode(children=(c,))
         b = BranchDistNode(branches=(), default=c)
@@ -434,9 +472,19 @@ class TestDesignExampleAndBranchResolution:
         with pytest.raises(FrozenInstanceError):
             w.probs = ()  # type: ignore[misc]
         with pytest.raises(FrozenInstanceError):
+            ui.min_bound = 1  # type: ignore[misc]
+        with pytest.raises(FrozenInstanceError):
+            uf.a = 1.0  # type: ignore[misc]
+        with pytest.raises(FrozenInstanceError):
             t.mean = 1.0  # type: ignore[misc]
         with pytest.raises(FrozenInstanceError):
-            tf.mean = 1.0  # type: ignore[misc]
+            ln.mean = 1.0  # type: ignore[misc]
+        with pytest.raises(FrozenInstanceError):
+            ex.rate = 2.0  # type: ignore[misc]
+        with pytest.raises(FrozenInstanceError):
+            tr.mode = 1.5  # type: ignore[misc]
+        with pytest.raises(FrozenInstanceError):
+            geo.p = 0.2  # type: ignore[misc]
         with pytest.raises(FrozenInstanceError):
             g.children = ()  # type: ignore[misc]
         with pytest.raises(FrozenInstanceError):
@@ -521,37 +569,41 @@ class TestPrimitivesCompilation:
         )
         dist = Distribution(schema, spec)
         leaves = dist._resolve_leaves(None)
-        assert leaves[0] == IntTruncNormSpec(
+        assert leaves[0] == TruncNormSpec(
             mean=5.0,
             std=1.0,
             cdf_a=normal_cdf(-0.5),
             cdf_b=normal_cdf(0.5),
             min_bound=5,
             max_bound=5,
+            is_int=True,
         )
-        assert leaves[1] == IntTruncNormSpec(
+        assert leaves[1] == TruncNormSpec(
             mean=0.0,
             std=2.0,
             cdf_a=0.0,
             cdf_b=1.0,
             min_bound=None,
             max_bound=None,
+            is_int=True,
         )
-        assert leaves[2] == IntTruncNormSpec(
+        assert leaves[2] == TruncNormSpec(
             mean=2.0,
             std=1.0,
             cdf_a=normal_cdf((0.5 - 2.0) / 1.0),
             cdf_b=1.0,
             min_bound=1,
             max_bound=None,
+            is_int=True,
         )
-        assert leaves[3] == IntTruncNormSpec(
+        assert leaves[3] == TruncNormSpec(
             mean=8.0,
             std=1.0,
             cdf_a=0.0,
             cdf_b=normal_cdf((9.5 - 8.0) / 1.0),
             min_bound=None,
             max_bound=9,
+            is_int=True,
         )
 
     def test_truncnorm_float_unbounded_and_int_bounds_accepted(self) -> None:
@@ -575,23 +627,25 @@ class TestPrimitivesCompilation:
         )
         dist = Distribution(schema, spec)
         leaves = dist._resolve_leaves(None)
-        assert leaves[0] == FloatTruncNormSpec(
+        assert leaves[0] == TruncNormSpec(
             mean=5.0,
             std=2.0,
             cdf_a=normal_cdf((1.0 - 5.0) / 2.0),
             cdf_b=normal_cdf((9.0 - 5.0) / 2.0),
             min_bound=1.0,
             max_bound=9.0,
+            is_int=False,
         )
         assert type(leaves[0].min_bound) is float
         assert type(leaves[0].max_bound) is float
-        assert leaves[1] == FloatTruncNormSpec(
+        assert leaves[1] == TruncNormSpec(
             mean=0.0,
             std=1.0,
             cdf_a=0.0,
             cdf_b=1.0,
             min_bound=None,
             max_bound=None,
+            is_int=False,
         )
         assert leaves[2].min_bound == -2.0 and leaves[2].max_bound is None
         assert leaves[3].min_bound is None and leaves[3].max_bound == 2.0
@@ -1215,7 +1269,8 @@ class TestLeafPrimitiveValidationErrors:
                 }
             ),
         )
-        assert isinstance(bounded_extreme._resolve_leaves(None)[0], FloatTruncNormSpec)
+        spec_leaf = bounded_extreme._resolve_leaves(None)[0]
+        assert isinstance(spec_leaf, TruncNormSpec) and not spec_leaf.is_int
 
     def test_constant_validation_errors(self) -> None:
         int_schema = Schema({"x": {"type": "int", "min": 1, "max": 5}})
@@ -1237,3 +1292,332 @@ class TestLeafPrimitiveValidationErrors:
             Distribution(bool_schema, DistributionSpec({"x": 1}))
         with pytest.raises(ValueError):
             Distribution(enum_schema, DistributionSpec({"x": "c"}))
+
+
+class TestNewPrimitivesCompilation:
+    def test_uniform_int_and_float_valid_and_errors(self) -> None:
+        schema = Schema(
+            {
+                "i": {"type": "int", "min": -10, "max": 10},
+                "f": {"type": "float", "min": 0.0, "max": 5.0},
+            }
+        )
+        dist = Distribution(
+            schema,
+            DistributionSpec(
+                {
+                    "i": {"uniform": {"min": 3, "max": 3}},
+                    "f": {"uniform": {"min": 1, "max": 4.5}},
+                }
+            ),
+        )
+        leaves = dist._resolve_leaves(None)
+        assert leaves[0] == IntUniformSpec(min_bound=3, max_bound=3)
+        assert leaves[1] == FloatUniformSpec(a=1.0, b=4.5, min_bound=1.0, max_bound=4.5)
+
+        # Incompatible leaf types
+        for bad_schema in (
+            Schema({"x": {"type": "bool"}}),
+            Schema({"x": {"type": "enum", "values": [1, 2]}}),
+        ):
+            with pytest.raises(ValueError, match="not supported"):
+                Distribution(
+                    bad_schema,
+                    DistributionSpec({"x": {"uniform": {"min": 1, "max": 2}}}),
+                )
+
+        # Missing keys / ordering / schema bounds / unrepresentable float interval
+        int_s = Schema({"x": {"type": "int", "min": 0, "max": 10}})
+        float_s = Schema({"x": {"type": "float", "min": 0.0, "max": 10.0}})
+        with pytest.raises(ValueError, match="missing keys"):
+            Distribution(int_s, DistributionSpec({"x": {"uniform": {"min": 0}}}))
+        with pytest.raises(ValueError, match="unexpected keys"):
+            Distribution(
+                int_s,
+                DistributionSpec({"x": {"uniform": {"min": 0, "max": 5, "extra": 1}}}),
+            )
+        with pytest.raises(ValueError, match="min .* > max"):
+            Distribution(int_s, DistributionSpec({"x": {"uniform": {"min": 5, "max": 4}}}))
+        with pytest.raises(ValueError, match="requires min .* < max"):
+            Distribution(
+                float_s, DistributionSpec({"x": {"uniform": {"min": 2.0, "max": 2.0}}})
+            )
+        with pytest.raises(ValueError, match="violates schema"):
+            Distribution(int_s, DistributionSpec({"x": {"uniform": {"min": -1, "max": 5}}}))
+        with pytest.raises(ValueError, match="contains no representable float64"):
+            Distribution(
+                Schema({"x": {"type": "float"}}),
+                DistributionSpec({"x": {"uniform": {"min": 2**54 + 1, "max": 2**54 + 3}}}),
+            )
+
+    def test_lognorm_int_and_float_valid_and_errors(self) -> None:
+        schema = Schema(
+            {
+                "i_open": {"type": "int", "min": 0},
+                "i_bounded": {"type": "int", "min": 0, "max": 10},
+                "f_open": {"type": "float", "min": 0.0},
+                "f_bounded": {"type": "float", "min": 0.5, "max": 20.0},
+            }
+        )
+        dist = Distribution(
+            schema,
+            DistributionSpec(
+                {
+                    "i_open": {"lognorm": {"mean": 1.0, "std": 0.5}},
+                    "i_bounded": {"lognorm": {"mean": 1.0, "std": 0.5, "min": 0, "max": 8}},
+                    "f_open": {"lognorm": {"mean": 0.0, "std": 1.0}},
+                    "f_bounded": {
+                        "lognorm": {"mean": 1.0, "std": 0.5, "min": 1.0, "max": 10.0}
+                    },
+                }
+            ),
+        )
+        leaves = dist._resolve_leaves(None)
+        assert leaves[0] == LogNormSpec(
+            mean=1.0, std=0.5, cdf_a=0.0, cdf_b=1.0, min_bound=0, max_bound=None, is_int=True
+        )
+        assert leaves[1] == LogNormSpec(
+            mean=1.0,
+            std=0.5,
+            cdf_a=0.0,
+            cdf_b=normal_cdf((math.log(8.5) - 1.0) / 0.5),
+            min_bound=0,
+            max_bound=8,
+            is_int=True,
+        )
+        assert leaves[2] == LogNormSpec(
+            mean=0.0, std=1.0, cdf_a=0.0, cdf_b=1.0, min_bound=0.0, max_bound=None, is_int=False
+        )
+        assert leaves[3] == LogNormSpec(
+            mean=1.0,
+            std=0.5,
+            cdf_a=normal_cdf((math.log(1.0) - 1.0) / 0.5),
+            cdf_b=normal_cdf((math.log(10.0) - 1.0) / 0.5),
+            min_bound=1.0,
+            max_bound=10.0,
+            is_int=False,
+        )
+
+        # Incompatible leaf types, negative bounds, omitted min with max=0.0 on float,
+        # schema min > 0 when min omitted, unbounded upper overflow
+        with pytest.raises(ValueError, match="not supported"):
+            Distribution(
+                Schema({"x": {"type": "bool"}}),
+                DistributionSpec({"x": {"lognorm": {"mean": 0.0, "std": 1.0}}}),
+            )
+        with pytest.raises(ValueError, match="must be > 0"):
+            Distribution(
+                Schema({"x": {"type": "float"}}),
+                DistributionSpec({"x": {"lognorm": {"mean": 0.0, "std": 0.0}}}),
+            )
+        with pytest.raises(ValueError, match="must be >= 0"):
+            Distribution(
+                Schema({"x": {"type": "int"}}),
+                DistributionSpec({"x": {"lognorm": {"mean": 0.0, "std": 1.0, "min": -1}}}),
+            )
+        with pytest.raises(ValueError, match="requires effective min"):
+            Distribution(
+                Schema({"x": {"type": "float"}}),
+                DistributionSpec({"x": {"lognorm": {"mean": 0.0, "std": 1.0, "max": 0.0}}}),
+            )
+        with pytest.raises(ValueError, match="violates schema min"):
+            Distribution(
+                Schema({"x": {"type": "int", "min": 1}}),
+                DistributionSpec({"x": {"lognorm": {"mean": 0.0, "std": 1.0}}}),
+            )
+        with pytest.raises(ValueError, match="overflow float64 on unbounded upper side"):
+            Distribution(
+                Schema({"x": {"type": "float"}}),
+                DistributionSpec({"x": {"lognorm": {"mean": 700.0, "std": 100.0}}}),
+            )
+
+    def test_exp_int_and_float_valid_and_errors(self) -> None:
+        schema = Schema(
+            {
+                "i_open": {"type": "int", "min": 0},
+                "i_bounded": {"type": "int", "min": 0, "max": 10},
+                "f_open": {"type": "float", "min": 0.0},
+                "f_bounded": {"type": "float", "min": 0.0, "max": 10.0},
+            }
+        )
+        dist = Distribution(
+            schema,
+            DistributionSpec(
+                {
+                    "i_open": {"exp": {"rate": 0.5}},
+                    "i_bounded": {"exp": {"rate": 0.5, "min": 2, "max": 6}},
+                    "f_open": {"exp": {"rate": 2.0}},
+                    "f_bounded": {"exp": {"rate": 1.0, "min": 1.0, "max": 5.0}},
+                }
+            ),
+        )
+        leaves = dist._resolve_leaves(None)
+        assert leaves[0] == ExpSpec(
+            a=0.0, rate=0.5, trunc_factor=-1.0, min_bound=0, max_bound=None, is_int=True
+        )
+        assert leaves[1] == ExpSpec(
+            a=1.5,
+            rate=0.5,
+            trunc_factor=math.expm1(-0.5 * (6.5 - 1.5)),
+            min_bound=2,
+            max_bound=6,
+            is_int=True,
+        )
+        assert leaves[2] == ExpSpec(
+            a=0.0, rate=2.0, trunc_factor=-1.0, min_bound=0.0, max_bound=None, is_int=False
+        )
+        assert leaves[3] == ExpSpec(
+            a=1.0,
+            rate=1.0,
+            trunc_factor=math.expm1(-1.0 * 4.0),
+            min_bound=1.0,
+            max_bound=5.0,
+            is_int=False,
+        )
+
+        # Errors: rate <= 0, negative min, zero mass in float64, unbounded overflow
+        with pytest.raises(ValueError, match="must be > 0"):
+            Distribution(
+                Schema({"x": {"type": "float"}}),
+                DistributionSpec({"x": {"exp": {"rate": -1.0}}}),
+            )
+        with pytest.raises(ValueError, match="must be >= 0"):
+            Distribution(
+                Schema({"x": {"type": "float"}}),
+                DistributionSpec({"x": {"exp": {"rate": 1.0, "min": -0.5}}}),
+            )
+        with pytest.raises(ValueError, match="zero probability mass"):
+            Distribution(
+                Schema({"x": {"type": "float"}}),
+                DistributionSpec({"x": {"exp": {"rate": 1e-320, "min": 0.0, "max": 1e-10}}}),
+            )
+        with pytest.raises(ValueError, match="overflow float64 on unbounded upper side"):
+            Distribution(
+                Schema({"x": {"type": "float"}}),
+                DistributionSpec({"x": {"exp": {"rate": 1e-308}}}),
+            )
+
+    def test_triangular_int_and_float_valid_and_errors(self) -> None:
+        schema = Schema(
+            {
+                "i": {"type": "int", "min": 0, "max": 10},
+                "f": {"type": "float", "min": -1e308, "max": 1e308},
+            }
+        )
+        dist = Distribution(
+            schema,
+            DistributionSpec(
+                {
+                    "i": {"triangular": {"min": 2, "max": 6, "mode": 3.5}},
+                    "f": {"triangular": {"min": -1e308, "max": 1e308, "mode": 0.0}},
+                }
+            ),
+        )
+        leaves = dist._resolve_leaves(None)
+        assert leaves[0] == TriangularSpec(
+            a=1.5,
+            b=6.5,
+            mode=3.5,
+            p_c=(3.5 - 1.5) / (6.5 - 1.5),
+            min_bound=2,
+            max_bound=6,
+            is_int=True,
+        )
+        assert leaves[1] == TriangularSpec(
+            a=-1e308,
+            b=1e308,
+            mode=0.0,
+            p_c=0.5,
+            min_bound=-1e308,
+            max_bound=1e308,
+            is_int=False,
+        )
+
+        # Errors: mode out of [min, max], missing keys, huge int where a == b in float64
+        with pytest.raises(ValueError, match="must satisfy min"):
+            Distribution(
+                Schema({"x": {"type": "int"}}),
+                DistributionSpec({"x": {"triangular": {"min": 1, "max": 5, "mode": 6}}}),
+            )
+        with pytest.raises(ValueError, match="missing keys"):
+            Distribution(
+                Schema({"x": {"type": "float"}}),
+                DistributionSpec({"x": {"triangular": {"min": 0.0, "max": 1.0}}}),
+            )
+        with pytest.raises(ValueError, match="must be finite with a < b"):
+            Distribution(
+                Schema({"x": {"type": "int"}}),
+                DistributionSpec(
+                    {"x": {"triangular": {"min": 10**18, "max": 10**18, "mode": 10**18}}}
+                ),
+            )
+
+    def test_geometric_valid_folding_and_errors(self) -> None:
+        schema = Schema(
+            {
+                "unbounded": {"type": "int", "min": 0},
+                "bounded": {"type": "int", "min": 0, "max": 20},
+                "p_one": {"type": "int", "min": 0},
+                "eq_bounds": {"type": "int", "min": 0, "max": 10},
+                "huge_span": {"type": "int"},
+            }
+        )
+        dist = Distribution(
+            schema,
+            DistributionSpec(
+                {
+                    "unbounded": {"geometric": {"p": 0.25}},
+                    "bounded": {"geometric": {"p": 0.3, "min": 2, "max": 10}},
+                    "p_one": {"geometric": {"p": 1.0, "min": 4}},
+                    "eq_bounds": {"geometric": {"p": 0.5, "min": 7, "max": 7}},
+                    "huge_span": {"geometric": {"p": 0.5, "min": 0, "max": 10**400}},
+                }
+            ),
+        )
+        leaves = dist._resolve_leaves(None)
+        assert leaves[0] == GeometricSpec(
+            min_bound=0, p=0.25, log_q=math.log1p(-0.25), span=None, trunc_factor=-1.0
+        )
+        assert leaves[1] == GeometricSpec(
+            min_bound=2,
+            p=0.3,
+            log_q=math.log1p(-0.3),
+            span=8,
+            trunc_factor=math.expm1(9 * math.log1p(-0.3)),
+        )
+        assert leaves[2] == ConstantSpec(value=4)
+        assert leaves[3] == ConstantSpec(value=7)
+        assert leaves[4] == GeometricSpec(
+            min_bound=0,
+            p=0.5,
+            log_q=math.log1p(-0.5),
+            span=10**400,
+            trunc_factor=-1.0,
+        )
+
+        # Errors: float/bool/enum leaf, p <= 0, p > 1, negative bounds, tiny p overflow
+        for bad_schema in (
+            Schema({"x": {"type": "float"}}),
+            Schema({"x": {"type": "bool"}}),
+            Schema({"x": {"type": "enum", "values": [0, 1]}}),
+        ):
+            with pytest.raises(ValueError, match="not supported"):
+                Distribution(
+                    bad_schema, DistributionSpec({"x": {"geometric": {"p": 0.5}}})
+                )
+        for bad_p in (0.0, -0.1, 1.1):
+            with pytest.raises(ValueError, match="must satisfy 0 < p <= 1"):
+                Distribution(
+                    Schema({"x": {"type": "int"}}),
+                    DistributionSpec({"x": {"geometric": {"p": bad_p}}}),
+                )
+        with pytest.raises(ValueError, match="must be >= 0"):
+            Distribution(
+                Schema({"x": {"type": "int"}}),
+                DistributionSpec({"x": {"geometric": {"p": 0.5, "min": -1}}}),
+            )
+        with pytest.raises(ValueError, match="overflow float64 quantile offset"):
+            Distribution(
+                Schema({"x": {"type": "int"}}),
+                DistributionSpec({"x": {"geometric": {"p": 1e-308}}}),
+            )

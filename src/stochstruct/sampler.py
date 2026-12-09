@@ -12,16 +12,26 @@ from stochstruct._common import (
 )
 from stochstruct.algorithms import (
     sample_constant,
-    sample_truncnorm_float,
-    sample_truncnorm_int,
+    sample_exp,
+    sample_geometric,
+    sample_lognorm,
+    sample_triangular,
+    sample_truncnorm,
+    sample_uniform_float,
+    sample_uniform_int,
     sample_weights,
     shuffle_sequence,
 )
 from stochstruct.distribution import (
     ConstantSpec,
     Distribution,
-    FloatTruncNormSpec,
-    IntTruncNormSpec,
+    ExpSpec,
+    FloatUniformSpec,
+    GeometricSpec,
+    IntUniformSpec,
+    LogNormSpec,
+    TriangularSpec,
+    TruncNormSpec,
     WeightsSpec,
 )
 from stochstruct.struct import Struct
@@ -100,25 +110,73 @@ class Sampler:
                 col: list[Any] = sample_constant(spec.value, n)
             elif isinstance(spec, WeightsSpec):
                 col = sample_weights(spec.candidates, spec.probs, n, self._rng)
-            elif isinstance(spec, IntTruncNormSpec):
-                col = sample_truncnorm_int(
-                    spec.mean,
-                    spec.std,
-                    spec.cdf_a,
-                    spec.cdf_b,
+            elif isinstance(spec, IntUniformSpec):
+                col = sample_uniform_int(
+                    spec.min_bound, spec.max_bound, n, self._rng
+                )
+            elif isinstance(spec, FloatUniformSpec):
+                col = sample_uniform_float(
+                    spec.a,
+                    spec.b,
                     spec.min_bound,
                     spec.max_bound,
                     n,
                     self._rng,
                 )
-            elif isinstance(spec, FloatTruncNormSpec):
-                col = sample_truncnorm_float(
+            elif isinstance(spec, TruncNormSpec):
+                col = sample_truncnorm(
                     spec.mean,
                     spec.std,
                     spec.cdf_a,
                     spec.cdf_b,
                     spec.min_bound,
                     spec.max_bound,
+                    spec.is_int,
+                    n,
+                    self._rng,
+                )
+            elif isinstance(spec, LogNormSpec):
+                col = sample_lognorm(
+                    spec.mean,
+                    spec.std,
+                    spec.cdf_a,
+                    spec.cdf_b,
+                    spec.min_bound,
+                    spec.max_bound,
+                    spec.is_int,
+                    n,
+                    self._rng,
+                )
+            elif isinstance(spec, ExpSpec):
+                col = sample_exp(
+                    spec.a,
+                    spec.rate,
+                    spec.trunc_factor,
+                    spec.min_bound,
+                    spec.max_bound,
+                    spec.is_int,
+                    n,
+                    self._rng,
+                )
+            elif isinstance(spec, TriangularSpec):
+                col = sample_triangular(
+                    spec.a,
+                    spec.b,
+                    spec.mode,
+                    spec.p_c,
+                    spec.min_bound,
+                    spec.max_bound,
+                    spec.is_int,
+                    n,
+                    self._rng,
+                )
+            elif isinstance(spec, GeometricSpec):
+                col = sample_geometric(
+                    spec.min_bound,
+                    spec.p,
+                    spec.log_q,
+                    spec.span,
+                    spec.trunc_factor,
                     n,
                     self._rng,
                 )

@@ -19,5 +19,5 @@
 
 ## 规格文档索引
 - [schema.md](schema.md)：树形结构判别与四类叶子数据类型（`bool`、`enum`、`int`、`float`）。
-- [distribution.md](distribution.md)：三类叶子采样原语（标量常数、`weights`、`truncnorm`）与外部参数条件分支（`when` / `then` / `default`）。
+- [distribution.md](distribution.md)：九类叶子采样原语（标量常数、`weights`、`uniform`、`truncnorm`、`lognorm`、`exp`、`triangular`、`geometric`、`mixture`）与外部参数条件分支（`when` / `then` / `default`）。
 - [sampling.md](sampling.md)：`Sampler` 状态接口、分支路由与无偏批量分布匹配算法。

@@ -367,3 +367,52 @@ class TestSamplerSampleN:
         assert abs(tier_counts["a"] - n * (1 / 8)) < 1.0
         assert abs(tier_counts["b"] - n * (2 / 8)) < 1.0
         assert abs(tier_counts["c"] - n * (5 / 8)) < 1.0
+
+    def test_all_new_primitives_end_to_end_sampling(self) -> None:
+        schema = Schema(
+            {
+                "u_int": {"type": "int", "min": -5, "max": 5},
+                "u_float": {"type": "float", "min": 1.0, "max": 5.0},
+                "ln_int": {"type": "int", "min": 0, "max": 20},
+                "ln_float": {"type": "float", "min": 0.0, "max": 50.0},
+                "exp_int": {"type": "int", "min": 0, "max": 15},
+                "exp_float": {"type": "float", "min": 1.0},
+                "tri_int": {"type": "int", "min": 0, "max": 10},
+                "tri_float": {"type": "float", "min": 0.0, "max": 10.0},
+                "geo_bounded": {"type": "int", "min": 2, "max": 10},
+                "geo_open": {"type": "int", "min": 0},
+                "geo_const": {"type": "int", "min": 0, "max": 10},
+            }
+        )
+        spec = DistributionSpec(
+            {
+                "u_int": {"uniform": {"min": -5, "max": 5}},
+                "u_float": {"uniform": {"min": 1.0, "max": 5.0}},
+                "ln_int": {"lognorm": {"mean": 1.0, "std": 0.5, "min": 0, "max": 20}},
+                "ln_float": {"lognorm": {"mean": 1.0, "std": 0.5, "max": 50.0}},
+                "exp_int": {"exp": {"rate": 0.4, "min": 0, "max": 15}},
+                "exp_float": {"exp": {"rate": 0.5, "min": 1.0}},
+                "tri_int": {"triangular": {"min": 0, "max": 10, "mode": 3}},
+                "tri_float": {"triangular": {"min": 0.0, "max": 10.0, "mode": 2.0}},
+                "geo_bounded": {"geometric": {"p": 0.3, "min": 2, "max": 10}},
+                "geo_open": {"geometric": {"p": 0.4}},
+                "geo_const": {"geometric": {"p": 1.0, "min": 3, "max": 10}},
+            }
+        )
+        dist = Distribution(schema, spec)
+        s1 = Sampler(dist, seed=2026).sample_n(200)
+        s2 = Sampler(dist, seed=2026).sample_n(200)
+        assert [x.to_dict() for x in s1] == [x.to_dict() for x in s2]
+        assert len(s1) == 200
+        for item in s1:
+            assert type(item["u_int"]) is int and -5 <= item["u_int"] <= 5
+            assert type(item["u_float"]) is float and 1.0 <= item["u_float"] <= 5.0
+            assert type(item["ln_int"]) is int and 0 <= item["ln_int"] <= 20
+            assert type(item["ln_float"]) is float and 0.0 <= item["ln_float"] <= 50.0
+            assert type(item["exp_int"]) is int and 0 <= item["exp_int"] <= 15
+            assert type(item["exp_float"]) is float and item["exp_float"] >= 1.0
+            assert type(item["tri_int"]) is int and 0 <= item["tri_int"] <= 10
+            assert type(item["tri_float"]) is float and 0.0 <= item["tri_float"] <= 10.0
+            assert type(item["geo_bounded"]) is int and 2 <= item["geo_bounded"] <= 10
+            assert type(item["geo_open"]) is int and item["geo_open"] >= 0
+            assert item["geo_const"] == 3
