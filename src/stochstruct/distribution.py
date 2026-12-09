@@ -11,7 +11,12 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 from stochstruct._common import is_strict_int, load_yaml_dict
-from stochstruct.algorithms import normal_cdf
+from stochstruct.algorithms import (
+    ceil_to_float,
+    floor_to_float,
+    normal_cdf,
+    normal_inv_cdf,
+)
 from stochstruct.predicate import Predicate, compile_predicate
 from stochstruct.schema import (
     BoolLeaf,
@@ -97,21 +102,60 @@ class DistributionSpec:
         return cls(load_yaml_dict(filename))
 
 
-def _parse_finite_real(value: object, name: str, path: str) -> float:
-    """Parse a strict int or finite strict float into a float."""
+def _parse_exact_finite_real(value: object, name: str, path: str) -> int | float:
+    """Parse a strict int or finite strict float, preserving exact int/float value."""
     if type(value) not in (int, float):
         raise TypeError(
             f"{name} at {path!r} must be int or float, got {type(value).__name__}"
         )
     try:
-        result = float(value)
+        as_float = float(value)
     except OverflowError as exc:
         raise ValueError(
             f"{name} at {path!r} overflows float: {value!r}"
         ) from exc
-    if not math.isfinite(result):
+    if not math.isfinite(as_float):
         raise ValueError(f"{name} at {path!r} must be finite, got {value!r}")
-    return result
+    return value
+
+
+def _parse_finite_real(value: object, name: str, path: str) -> float:
+    """Parse a strict int or finite strict float into a float."""
+    return float(_parse_exact_finite_real(value, name, path))
+
+
+def _standardized_cdf(bound: float, mean_f: float, std_f: float) -> float:
+    """Evaluate Phi((bound - mean_f) / std_f) without intermediate subtraction overflow."""
+    if math.isinf(bound):
+        return 0.0 if bound < 0.0 else 1.0
+    diff = bound - mean_f
+    z = diff / std_f if math.isfinite(diff) else (bound / std_f - mean_f / std_f)
+    return normal_cdf(z)
+
+
+def _validate_truncnorm_finite_support(
+    mean_f: float,
+    std_f: float,
+    cdf_a: float,
+    cdf_b: float,
+    has_min: bool,
+    has_max: bool,
+    path: str,
+) -> None:
+    """Ensure unbounded truncnorm sides cannot overflow float64 during inverse-CDF sampling."""
+    if not has_min:
+        z_lo = mean_f + std_f * normal_inv_cdf(cdf_a)
+        if not math.isfinite(z_lo):
+            raise ValueError(
+                f"truncnorm parameters at {path!r} overflow float64 on unbounded lower side"
+            )
+    if not has_max:
+        p_hi = max(cdf_b, cdf_a + (cdf_b - cdf_a))
+        z_hi = mean_f + std_f * normal_inv_cdf(p_hi)
+        if not math.isfinite(z_hi):
+            raise ValueError(
+                f"truncnorm parameters at {path!r} overflow float64 on unbounded upper side"
+            )
 
 
 def _compile_weights(
@@ -255,12 +299,21 @@ def _compile_truncnorm(
         else:
             b = math.inf
 
-        cdf_a = normal_cdf((a - mean_f) / std_f)
-        cdf_b = normal_cdf((b - mean_f) / std_f)
+        cdf_a = _standardized_cdf(a, mean_f, std_f)
+        cdf_b = _standardized_cdf(b, mean_f, std_f)
         if not (cdf_b - cdf_a > 0.0):
             raise ValueError(
                 f"truncnorm interval at {path!r} has zero probability mass in float64"
             )
+        _validate_truncnorm_finite_support(
+            mean_f,
+            std_f,
+            cdf_a,
+            cdf_b,
+            has_min=t_min is not None,
+            has_max=t_max is not None,
+            path=path,
+        )
 
         return TruncNormSpec(
             is_int=True,
@@ -272,13 +325,13 @@ def _compile_truncnorm(
             max_bound=t_max,
         )
 
-    f_min: float | None = (
-        _parse_finite_real(cfg["min"], "float truncnorm 'min'", path)
+    f_min: int | float | None = (
+        _parse_exact_finite_real(cfg["min"], "float truncnorm 'min'", path)
         if "min" in cfg
         else None
     )
-    f_max: float | None = (
-        _parse_finite_real(cfg["max"], "float truncnorm 'max'", path)
+    f_max: int | float | None = (
+        _parse_exact_finite_real(cfg["max"], "float truncnorm 'max'", path)
         if "max" in cfg
         else None
     )
@@ -303,14 +356,38 @@ def _compile_truncnorm(
             f"schema max ({schema_node.max_bound})"
         )
 
-    a = f_min if f_min is not None else -math.inf
-    b = f_max if f_max is not None else math.inf
-    cdf_a = normal_cdf((a - mean_f) / std_f)
-    cdf_b = normal_cdf((b - mean_f) / std_f)
+    clamp_min: float | None = ceil_to_float(f_min) if f_min is not None else None
+    clamp_max: float | None = floor_to_float(f_max) if f_max is not None else None
+    if clamp_min is not None and not math.isfinite(clamp_min):
+        raise ValueError(
+            f"Float truncnorm 'min' ({f_min!r}) at {path!r} has no representable finite float >= min"
+        )
+    if clamp_max is not None and not math.isfinite(clamp_max):
+        raise ValueError(
+            f"Float truncnorm 'max' ({f_max!r}) at {path!r} has no representable finite float <= max"
+        )
+    if clamp_min is not None and clamp_max is not None and clamp_min > clamp_max:
+        raise ValueError(
+            f"Float truncnorm interval [{f_min}, {f_max}] at {path!r} contains no representable float64"
+        )
+
+    a = float(f_min) if f_min is not None else -math.inf
+    b = float(f_max) if f_max is not None else math.inf
+    cdf_a = _standardized_cdf(a, mean_f, std_f)
+    cdf_b = _standardized_cdf(b, mean_f, std_f)
     if not (cdf_b - cdf_a > 0.0):
         raise ValueError(
             f"truncnorm interval at {path!r} has zero probability mass in float64"
         )
+    _validate_truncnorm_finite_support(
+        mean_f,
+        std_f,
+        cdf_a,
+        cdf_b,
+        has_min=clamp_min is not None,
+        has_max=clamp_max is not None,
+        path=path,
+    )
 
     return TruncNormSpec(
         is_int=False,
@@ -318,8 +395,8 @@ def _compile_truncnorm(
         std=std_f,
         cdf_a=cdf_a,
         cdf_b=cdf_b,
-        min_bound=f_min,
-        max_bound=f_max,
+        min_bound=clamp_min,
+        max_bound=clamp_max,
     )
 
 

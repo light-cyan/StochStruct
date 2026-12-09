@@ -7,6 +7,8 @@ import random
 import pytest
 
 from stochstruct.algorithms import (
+    ceil_to_float,
+    floor_to_float,
     normal_cdf,
     normal_inv_cdf,
     sample_constant,
@@ -328,6 +330,40 @@ class TestSampleTruncnormInt:
             0.0, 1.0, cdf_a_l, cdf_b_l, min_l, max_l, 50, random.Random(7)
         )
         assert all(type(x) is int and min_l <= x <= max_l for x in left)
+
+    def test_float_bound_rounding_helpers_and_large_int_clamping(self) -> None:
+        low = 2**53 + 1
+        high = 2**53 + 4
+        assert ceil_to_float(low) == float(2**53 + 2)
+        assert floor_to_float(low) == float(2**53)
+        assert ceil_to_float(high) == float(2**53 + 4)
+        assert floor_to_float(high) == float(2**53 + 4)
+
+        seq = sample_truncnorm_float(
+            mean=float(2**53 + 2),
+            std=10.0,
+            cdf_a=normal_cdf((float(low) - float(2**53 + 2)) / 10.0),
+            cdf_b=normal_cdf((float(high) - float(2**53 + 2)) / 10.0),
+            min_bound=low,
+            max_bound=high,
+            n=30,
+            rng=random.Random(12),
+        )
+        assert all(type(x) is float and low <= x <= high for x in seq)
+
+    def test_int_truncnorm_bounded_clamping_handles_inf_z(self) -> None:
+        # Force overflow in mean + std * inv_cdf(p) while bounded on both sides.
+        seq = sample_truncnorm_int(
+            mean=1e308,
+            std=1e308,
+            cdf_a=0.0,
+            cdf_b=1.0,
+            min_bound=-10,
+            max_bound=10,
+            n=20,
+            rng=random.Random(13),
+        )
+        assert all(type(x) is int and -10 <= x <= 10 for x in seq)
 
 
 class TestShuffleSequence:

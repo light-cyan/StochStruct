@@ -80,8 +80,8 @@ class IntLeaf:
 class FloatLeaf:
     """Finite float leaf domain definition with optional inclusive bounds."""
 
-    min_bound: float | None = None
-    max_bound: float | None = None
+    min_bound: int | float | None = None
+    max_bound: int | float | None = None
 
     def validate_value(self, value: object) -> float:
         """Validate that value is a finite strict float within [min_bound, max_bound]."""
@@ -110,24 +110,24 @@ class GroupNode:
             object.__setattr__(self, "children", MappingProxyType(dict(self.children)))
 
 
-def _parse_float_bound(value: object, bound_name: str, path: str) -> float:
-    """Parse a finite real number bound (int or finite float) into float."""
+def _parse_float_bound(value: object, bound_name: str, path: str) -> int | float:
+    """Parse a finite real number bound (int or finite float), preserving exact value."""
     if type(value) not in (int, float):
         raise TypeError(
             f"Float leaf {bound_name!r} at {path!r} must be int or float, "
             f"got {type(value).__name__}"
         )
     try:
-        bound = float(value)
+        as_float = float(value)
     except OverflowError as exc:
         raise ValueError(
             f"Float leaf {bound_name!r} at {path!r} overflows float: {value!r}"
         ) from exc
-    if not math.isfinite(bound):
+    if not math.isfinite(as_float):
         raise ValueError(
             f"Float leaf {bound_name!r} at {path!r} must be finite, got {value!r}"
         )
-    return bound
+    return value
 
 
 def _parse_leaf(defn: dict[Any, Any], path: str) -> LeafNode:

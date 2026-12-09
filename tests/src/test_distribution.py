@@ -1166,6 +1166,71 @@ class TestLeafPrimitiveValidationErrors:
                 ),
             )
 
+        # Large integer bounds (> 2**53) exact containment and empty float64 interval
+        large_float_schema = Schema(
+            {"x": {"type": "float", "min": 2**53 + 1, "max": 2**53 + 4}}
+        )
+        with pytest.raises(ValueError):
+            Distribution(
+                large_float_schema,
+                DistributionSpec(
+                    {
+                        "x": {
+                            "truncnorm": {
+                                "mean": float(2**53 + 2),
+                                "std": 10.0,
+                                "min": 2**53,
+                                "max": 2**53 + 4,
+                            }
+                        }
+                    }
+                ),
+            )
+        unbounded_float = Schema({"x": {"type": "float"}})
+        with pytest.raises(ValueError):
+            Distribution(
+                unbounded_float,
+                DistributionSpec(
+                    {
+                        "x": {
+                            "truncnorm": {
+                                "mean": float(2**54 + 2),
+                                "std": 10.0,
+                                "min": 2**54 + 1,
+                                "max": 2**54 + 3,
+                            }
+                        }
+                    }
+                ),
+            )
+
+        # Extreme mean/std float64 overflow rejected on unbounded sides
+        for schema_obj in (unbounded_float, unbounded_int):
+            with pytest.raises(ValueError):
+                Distribution(
+                    schema_obj,
+                    DistributionSpec(
+                        {"x": {"truncnorm": {"mean": 1e308, "std": 1e308}}}
+                    ),
+                )
+        # Bounded interval with finite quantile range still compiles
+        bounded_extreme = Distribution(
+            unbounded_float,
+            DistributionSpec(
+                {
+                    "x": {
+                        "truncnorm": {
+                            "mean": 1e308,
+                            "std": 1e308,
+                            "min": 0.0,
+                            "max": 1e308,
+                        }
+                    }
+                }
+            ),
+        )
+        assert isinstance(bounded_extreme.resolve_leaves(None)[0], TruncNormSpec)
+
     def test_constant_validation_errors(self) -> None:
         int_schema = Schema({"x": {"type": "int", "min": 1, "max": 5}})
         float_schema = Schema({"x": {"type": "float", "min": 0.0, "max": 1.0}})

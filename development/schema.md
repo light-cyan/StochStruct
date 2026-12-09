@@ -9,7 +9,7 @@
 
 ## 内部结构与实现方法
 - **只读节点模型**：使用只读数据类定义内部树节点，包括 `GroupNode`（保存有序子字段映射 `children`）与四类叶子节点 `BoolLeaf`、`EnumLeaf`、`IntLeaf`、`FloatLeaf`。
-- **叶子值域校验收口**：每类叶子节点实现统一的 `validate_value(value)` 方法，调用 `_common.py` 的严格标量判别并核对值域或闭区间约束；`IntLeaf` 与 `FloatLeaf` 额外暴露只读边界属性 `min_bound`、`max_bound` 供分布边界校验复用。
+- **叶子值域校验收口**：每类叶子节点实现统一的 `validate_value(value)` 方法，调用 `_common.py` 的严格标量判别并核对值域或闭区间约束；`IntLeaf` 与 `FloatLeaf` 额外暴露只读边界属性 `min_bound`、`max_bound`（`FloatLeaf` 保留原始有限 `int | float` 边界以保证大整数精确比较）供分布边界校验复用。
 - **扁平索引与路径表**：`Schema` 初始化时按深度优先遍历 `GroupNode` 一次，预生成定长叶子路径与叶子节点元组（确定 `0 .. d-1` 顺序）及 `path -> LeafNode` 字典，运行期路径查找为 O(1)。
 - **子 `Schema` 与参数树合并**：由内部分组节点构造子 `Schema` 时直接复用该 `GroupNode` 子树；合并 `param_schemas` 时校验各参数名为合法标识符且值为 `Schema` 实例，将各参数根 `GroupNode` 挂载到新的顶层 `GroupNode` 下形成一棵完整 `Schema`。
 - **结构等价比较**：`Schema.__eq__` 先执行对象身份 `is` 短路，再递归比较 `GroupNode` 键集合与对应子节点；`EnumLeaf` 比较时同时核对候选元素类型与值，确保如 `1` 与 `1.0` 区分明确。

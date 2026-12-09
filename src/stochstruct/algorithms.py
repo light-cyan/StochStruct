@@ -83,20 +83,36 @@ def sample_weights(
     return result
 
 
+def ceil_to_float(bound: int | float) -> float:
+    """Return the smallest IEEE-754 float64 >= bound."""
+    f = float(bound)
+    if f < bound:
+        f = math.nextafter(f, math.inf)
+    return f
+
+
+def floor_to_float(bound: int | float) -> float:
+    """Return the largest IEEE-754 float64 <= bound."""
+    f = float(bound)
+    if f > bound:
+        f = math.nextafter(f, -math.inf)
+    return f
+
+
 def sample_truncnorm_float(
     mean: float,
     std: float,
     cdf_a: float,
     cdf_b: float,
-    min_bound: float | None,
-    max_bound: float | None,
+    min_bound: int | float | None,
+    max_bound: int | float | None,
     n: int,
     rng: random.Random,
 ) -> list[float]:
     """Sample n floats from a truncated normal via equal-probability stratified jittering."""
     cdf_span = cdf_b - cdf_a
-    min_f = float(min_bound) if min_bound is not None else None
-    max_f = float(max_bound) if max_bound is not None else None
+    min_f = ceil_to_float(min_bound) if min_bound is not None else None
+    max_f = floor_to_float(max_bound) if max_bound is not None else None
     result: list[float] = []
 
     for k in range(n):
@@ -130,11 +146,21 @@ def sample_truncnorm_int(
         u_k = (k + rng.random()) / n
         p_k = cdf_a + u_k * cdf_span
         z_k = mean + std * normal_inv_cdf(p_k)
-        val = int(round(z_k))
-        if min_bound is not None and val < min_bound:
-            val = min_bound
-        if max_bound is not None and val > max_bound:
-            val = max_bound
+        if math.isinf(z_k):
+            if z_k < 0.0 and min_bound is not None:
+                val = min_bound
+            elif z_k > 0.0 and max_bound is not None:
+                val = max_bound
+            else:
+                raise OverflowError(
+                    "Truncated normal sample overflowed float64 on unbounded side"
+                )
+        else:
+            val = int(round(z_k))
+            if min_bound is not None and val < min_bound:
+                val = min_bound
+            if max_bound is not None and val > max_bound:
+                val = max_bound
         result.append(val)
 
     return result

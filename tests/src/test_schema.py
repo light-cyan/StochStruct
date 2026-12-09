@@ -138,12 +138,24 @@ class TestSchemaParsingAndStructure:
         with pytest.raises(TypeError):
             Schema.from_yaml(yaml_file)
 
-    def test_float_int_bounds_converted_to_float(self) -> None:
+    def test_float_int_bounds_preserve_exact_int(self) -> None:
         schema = Schema({"x": {"type": "float", "min": -5, "max": 10}})
         leaf = schema.get_leaf("x")
         assert isinstance(leaf, FloatLeaf)
-        assert type(leaf.min_bound) is float and leaf.min_bound == -5.0
-        assert type(leaf.max_bound) is float and leaf.max_bound == 10.0
+        assert type(leaf.min_bound) is int and leaf.min_bound == -5
+        assert type(leaf.max_bound) is int and leaf.max_bound == 10
+
+    def test_float_large_int_bounds_exact_ordering_and_validation(self) -> None:
+        with pytest.raises(ValueError):
+            Schema({"x": {"type": "float", "min": 2**53 + 1, "max": 2**53}})
+
+        schema = Schema({"x": {"type": "float", "min": 2**53 + 1, "max": 2**53 + 4}})
+        leaf = schema.get_leaf("x")
+        assert isinstance(leaf, FloatLeaf)
+        assert leaf.validate_value(float(2**53 + 2)) == float(2**53 + 2)
+        with pytest.raises(ValueError):
+            leaf.validate_value(float(2**53))
+        assert schema != Schema({"x": {"type": "float", "min": float(2**53), "max": 2**53 + 4}})
 
     def test_equal_min_max_bounds_allowed(self) -> None:
         schema = Schema(
