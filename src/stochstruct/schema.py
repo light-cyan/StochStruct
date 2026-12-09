@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+import math
 import os
 from types import MappingProxyType
 from typing import Any
@@ -11,12 +12,12 @@ from typing import Any
 from stochstruct._common import (
     is_strict_bool,
     is_strict_int,
-    is_strict_str,
     load_yaml_dict,
     parse_optional_int_bounds,
-    split_path,
+    parse_optional_real_bounds,
+    validate_allowed_keys,
+    validate_exact_keys,
     validate_finite_float,
-    validate_finite_real,
     validate_identifier,
     validate_str_dict,
 )
@@ -38,23 +39,18 @@ class EnumLeaf:
     """Enumeration leaf domain definition with a uniform base scalar type."""
 
     elem_type: type[str] | type[int] | type[float]
-    values: tuple[str | int | float, ...]
     value_set: frozenset[str | int | float]
 
     def validate_value(self, value: object) -> str | int | float:
         """Validate that value matches elem_type and belongs to value_set."""
-        if self.elem_type is str:
-            if not is_strict_str(value):
-                raise TypeError(f"Expected str for enum, got {type(value).__name__}")
-        elif self.elem_type is int:
-            if not is_strict_int(value):
-                raise TypeError(f"Expected int for enum, got {type(value).__name__}")
-        elif self.elem_type is float:
-            validate_finite_float(value, "Enum float value")
-        else:
-            raise TypeError(f"Unsupported enum element type: {self.elem_type!r}")
+        if type(value) is not self.elem_type:
+            raise TypeError(
+                f"Expected {self.elem_type.__name__} for enum, got {type(value).__name__}"
+            )
+        if self.elem_type is float and not math.isfinite(value):
+            raise ValueError(f"Enum float value must be finite, got {value!r}")
         if value not in self.value_set:
-            raise ValueError(f"Value {value!r} is not in enum values {self.values!r}")
+            raise ValueError(f"Value {value!r} is not in enum domain")
         return value
 
 
@@ -117,25 +113,14 @@ def _parse_leaf(defn: dict[Any, Any], path: str) -> LeafNode:
             f"Leaf 'type' at {path!r} must be str, got {type(leaf_type).__name__}"
         )
 
-    keys = set(defn.keys())
+    keys = defn.keys()
 
     if leaf_type == "bool":
-        extra = keys - {"type"}
-        if extra:
-            raise ValueError(
-                f"Unexpected keys {sorted(extra)!r} in bool leaf at {path!r}"
-            )
+        validate_exact_keys(keys, {"type"}, f"Bool leaf at {path!r}")
         return BoolLeaf()
 
     if leaf_type == "enum":
-        if keys != {"type", "values"}:
-            missing = {"values"} - keys
-            extra = keys - {"type", "values"}
-            if missing:
-                raise ValueError(f"Missing required key 'values' in enum leaf at {path!r}")
-            raise ValueError(
-                f"Unexpected keys {sorted(extra)!r} in enum leaf at {path!r}"
-            )
+        validate_exact_keys(keys, {"type", "values"}, f"Enum leaf at {path!r}")
         raw_values = defn["values"]
         if type(raw_values) is not list:
             raise TypeError(
@@ -159,47 +144,27 @@ def _parse_leaf(defn: dict[Any, Any], path: str) -> LeafNode:
             if elem_type is float:
                 validate_finite_float(item, f"Enum float value at {path!r}")
 
-        values_tuple = tuple(raw_values)
-        value_set = frozenset(values_tuple)
-        if len(value_set) != len(values_tuple):
+        value_set = frozenset(raw_values)
+        if len(value_set) != len(raw_values):
             raise ValueError(f"Enum 'values' at {path!r} must not contain duplicates")
-        return EnumLeaf(elem_type=elem_type, values=values_tuple, value_set=value_set)
+        return EnumLeaf(elem_type=elem_type, value_set=value_set)
 
     if leaf_type == "int":
-        extra = keys - {"type", "min", "max"}
-        if extra:
-            raise ValueError(
-                f"Unexpected keys {sorted(extra)!r} in int leaf at {path!r}"
-            )
+        validate_allowed_keys(
+            keys, {"type", "min", "max"}, f"Int leaf at {path!r}", required={"type"}
+        )
         min_bound, max_bound = parse_optional_int_bounds(
             defn, f"Int leaf at {path!r}"
         )
         return IntLeaf(min_bound=min_bound, max_bound=max_bound)
 
     if leaf_type == "float":
-        extra = keys - {"type", "min", "max"}
-        if extra:
-            raise ValueError(
-                f"Unexpected keys {sorted(extra)!r} in float leaf at {path!r}"
-            )
-        fmin_bound = (
-            validate_finite_real(defn["min"], f"Float leaf 'min' at {path!r}")
-            if "min" in defn
-            else None
+        validate_allowed_keys(
+            keys, {"type", "min", "max"}, f"Float leaf at {path!r}", required={"type"}
         )
-        fmax_bound = (
-            validate_finite_real(defn["max"], f"Float leaf 'max' at {path!r}")
-            if "max" in defn
-            else None
+        fmin_bound, fmax_bound = parse_optional_real_bounds(
+            defn, f"Float leaf at {path!r}"
         )
-        if (
-            fmin_bound is not None
-            and fmax_bound is not None
-            and fmin_bound > fmax_bound
-        ):
-            raise ValueError(
-                f"Float leaf at {path!r} has min ({fmin_bound}) > max ({fmax_bound})"
-            )
         return FloatLeaf(min_bound=fmin_bound, max_bound=fmax_bound)
 
     raise ValueError(f"Unknown leaf type {leaf_type!r} at {path!r}")
@@ -222,7 +187,7 @@ def _parse_group(mapping: dict[Any, Any], prefix: str) -> GroupNode:
         else:
             children[key] = _parse_group(child, child_path)
 
-    return GroupNode(children=MappingProxyType(children))
+    return GroupNode(children=children)
 
 
 def _collect_leaves(
@@ -250,9 +215,6 @@ def _nodes_equal(a: GroupNode | LeafNode, b: GroupNode | LeafNode) -> bool:
         if a.children.keys() != b.children.keys():
             return False
         return all(_nodes_equal(a.children[k], b.children[k]) for k in a.children)
-    if isinstance(a, EnumLeaf):
-        assert isinstance(b, EnumLeaf)
-        return a.elem_type is b.elem_type and a.value_set == b.value_set
     return a == b
 
 
@@ -262,7 +224,7 @@ class Schema:
     __slots__ = ("_root", "_leaf_map", "_child_schemas")
 
     _root: GroupNode
-    _leaf_map: dict[str, LeafNode]
+    _leaf_map: dict[str, LeafNode] | None
     _child_schemas: dict[str, Schema]
 
     def __init__(self, data: dict[str, Any]) -> None:
@@ -275,10 +237,15 @@ class Schema:
 
     def _init_from_group(self, root: GroupNode) -> None:
         self._root = root
-        leaf_map: dict[str, LeafNode] = {}
-        _collect_leaves(root, "", leaf_map)
-        self._leaf_map = leaf_map
+        self._leaf_map = None
         self._child_schemas = {}
+
+    def _ensure_leaf_map(self) -> dict[str, LeafNode]:
+        if self._leaf_map is None:
+            leaf_map: dict[str, LeafNode] = {}
+            _collect_leaves(self._root, "", leaf_map)
+            self._leaf_map = leaf_map
+        return self._leaf_map
 
     @classmethod
     def _from_group(cls, root: GroupNode) -> Schema:
@@ -295,12 +262,13 @@ class Schema:
     @property
     def _leaf_count(self) -> int:
         """Return the total number of leaves in this schema."""
-        return len(self._leaf_map)
+        return len(self._ensure_leaf_map())
 
     def _get_leaf(self, path: str) -> LeafNode:
         """Look up a leaf node by dot-separated path in O(1) time."""
-        split_path(path, context="leaf path")
-        leaf = self._leaf_map.get(path)
+        if type(path) is not str:
+            raise TypeError(f"leaf path must be str, got {type(path).__name__}")
+        leaf = self._ensure_leaf_map().get(path)
         if leaf is None:
             raise ValueError(f"Leaf path {path!r} does not exist in schema")
         return leaf
@@ -327,7 +295,7 @@ class Schema:
         return _nodes_equal(self._root, other._root)
 
     def __repr__(self) -> str:
-        return f"Schema(leaf_count={len(self._leaf_map)})"
+        return f"Schema(leaf_count={self._leaf_count})"
 
 
 def merge_param_schemas(param_schemas: dict[str, Schema]) -> Schema:
@@ -349,4 +317,4 @@ def merge_param_schemas(param_schemas: dict[str, Schema]) -> Schema:
             )
         children[key] = schema._root
 
-    return Schema._from_group(GroupNode(children=MappingProxyType(children)))
+    return Schema._from_group(GroupNode(children=children))

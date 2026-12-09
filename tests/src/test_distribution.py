@@ -22,7 +22,7 @@ from stochstruct.distribution import (
 )
 from stochstruct.schema import Schema
 from stochstruct.struct import Struct
-from conftest import (
+from _helpers import (
     DictSub as _DictSub,
     FloatSub as _FloatSub,
     IntSub as _IntSub,
@@ -426,7 +426,7 @@ class TestDesignExampleAndBranchResolution:
             min_bound=None,
             max_bound=None,
         )
-        g = GroupDistNode(children=(("a", c),))
+        g = GroupDistNode(children=(c,))
         b = BranchDistNode(branches=(), default=c)
 
         with pytest.raises(FrozenInstanceError):

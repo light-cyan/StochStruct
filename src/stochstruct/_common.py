@@ -117,6 +117,32 @@ def parse_optional_int_bounds(
     return min_bound, max_bound
 
 
+def parse_optional_real_bounds(
+    mapping: Mapping[str, Any], context: str, *, strict: bool = False
+) -> tuple[int | float | None, int | float | None]:
+    """Parse optional finite real 'min' and 'max' keys and verify ordering."""
+    min_bound = (
+        validate_finite_real(mapping["min"], f"{context} 'min'")
+        if "min" in mapping
+        else None
+    )
+    max_bound = (
+        validate_finite_real(mapping["max"], f"{context} 'max'")
+        if "max" in mapping
+        else None
+    )
+    if min_bound is not None and max_bound is not None:
+        if strict and not (min_bound < max_bound):
+            raise ValueError(
+                f"{context} requires min ({min_bound}) < max ({max_bound})"
+            )
+        if not strict and min_bound > max_bound:
+            raise ValueError(
+                f"{context} has min ({min_bound}) > max ({max_bound})"
+            )
+    return min_bound, max_bound
+
+
 def validate_str_dict(mapping: object, context: str = "mapping") -> dict[str, Any]:
     """Validate that mapping is a strict dict whose keys are all strict str."""
     if type(mapping) is not dict:
@@ -129,19 +155,29 @@ def validate_str_dict(mapping: object, context: str = "mapping") -> dict[str, An
     return mapping
 
 
-def validate_exact_keys(
-    actual: Set[str], expected: Set[str], context: str
+def validate_allowed_keys(
+    actual: Set[str],
+    allowed: Set[str],
+    context: str,
+    required: Set[str] = frozenset(),
 ) -> None:
-    """Validate that actual and expected key sets match, reporting missing/extra keys."""
-    if actual != expected:
-        missing = sorted(expected - actual)
-        extra = sorted(actual - expected)
+    """Validate that actual keys contain required keys and no keys outside allowed."""
+    missing = sorted(required - actual)
+    extra = sorted(actual - allowed)
+    if missing or extra:
         parts: list[str] = []
         if missing:
             parts.append(f"missing keys {missing!r}")
         if extra:
             parts.append(f"unexpected keys {extra!r}")
         raise ValueError(f"{context}: {', '.join(parts)}")
+
+
+def validate_exact_keys(
+    actual: Set[str], expected: Set[str], context: str
+) -> None:
+    """Validate that actual and expected key sets match, reporting missing/extra keys."""
+    validate_allowed_keys(actual, expected, context, required=expected)
 
 
 def load_yaml_dict(filename: str | os.PathLike[str]) -> dict[str, Any]:

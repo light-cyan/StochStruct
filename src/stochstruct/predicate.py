@@ -5,11 +5,17 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from stochstruct._common import split_path, validate_str_dict
+from stochstruct._common import (
+    split_path,
+    validate_allowed_keys,
+    validate_str_dict,
+)
 from stochstruct.schema import FloatLeaf, IntLeaf, Schema
-from stochstruct.struct import Struct
+
+if TYPE_CHECKING:
+    from stochstruct.struct import Struct
 
 
 class Predicate(ABC):
@@ -129,11 +135,9 @@ def compile_predicate(raw: object, param_schema: Schema | None) -> Predicate:
             )
         if len(operand) == 0:
             raise ValueError(f"Range condition on {key!r} must be non-empty")
-        extra_keys = set(operand.keys()) - {"min", "max"}
-        if extra_keys:
-            raise ValueError(
-                f"Unexpected keys {sorted(extra_keys)!r} in range condition on {key!r}"
-            )
+        validate_allowed_keys(
+            operand.keys(), {"min", "max"}, f"Range condition on {key!r}"
+        )
 
         min_val: int | float | None = None
         if "min" in operand:

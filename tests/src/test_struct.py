@@ -11,7 +11,7 @@ from stochstruct.schema import Schema
 from stochstruct.struct import Struct
 
 
-from conftest import (
+from _helpers import (
     DictSub as _DictSub,
     FloatSub as _FloatSub,
     IntSub as _IntSub,

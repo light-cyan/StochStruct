@@ -14,14 +14,16 @@ from stochstruct._common import (
     is_valid_identifier,
     load_yaml_dict,
     parse_optional_int_bounds,
+    parse_optional_real_bounds,
     split_path,
+    validate_allowed_keys,
     validate_exact_keys,
     validate_finite_float,
     validate_finite_real,
     validate_identifier,
     validate_str_dict,
 )
-from conftest import DictSub, FloatSub, IntSub, StrSub
+from _helpers import DictSub, FloatSub, IntSub, StrSub
 
 
 class TestIdentifiers:
@@ -192,10 +194,33 @@ class TestScalarAndMappingValidators:
         with pytest.raises(ValueError):
             parse_optional_int_bounds({"min": 5, "max": 4}, "ctx")
 
+    def test_parse_optional_real_bounds(self) -> None:
+        assert parse_optional_real_bounds({}, "ctx") == (None, None)
+        assert parse_optional_real_bounds({"min": -3}, "ctx") == (-3, None)
+        assert parse_optional_real_bounds({"max": 5.5}, "ctx") == (None, 5.5)
+        assert parse_optional_real_bounds({"min": 4.0, "max": 4.0}, "ctx") == (4.0, 4.0)
+
+        with pytest.raises(ValueError):
+            parse_optional_real_bounds({"min": 4.0, "max": 4.0}, "ctx", strict=True)
+        assert parse_optional_real_bounds(
+            {"min": 3.5, "max": 4.0}, "ctx", strict=True
+        ) == (3.5, 4.0)
+
+        for bad in (True, "1.0", IntSub(1), FloatSub(1.0)):
+            with pytest.raises(TypeError):
+                parse_optional_real_bounds({"min": bad}, "ctx")
+            with pytest.raises(TypeError):
+                parse_optional_real_bounds({"max": bad}, "ctx")
+        with pytest.raises(ValueError):
+            parse_optional_real_bounds({"min": 5.0, "max": 4.0}, "ctx")
+        with pytest.raises(ValueError):
+            parse_optional_real_bounds({"min": 2**53 + 1, "max": 2**53}, "ctx")
+
     def test_validate_str_dict_and_exact_keys(self) -> None:
         d = {"a": 1, "b": 2}
         assert validate_str_dict(d, "mapping") is d
         validate_exact_keys(d.keys(), {"a", "b"}, "keys")
+        validate_allowed_keys(d.keys(), {"a", "b", "c"}, "keys", required={"a"})
 
         for bad_map in (None, [], "a", DictSub(a=1)):
             with pytest.raises(TypeError):
@@ -208,6 +233,10 @@ class TestScalarAndMappingValidators:
             validate_exact_keys({"a"}, {"a", "b"}, "keys")
         with pytest.raises(ValueError, match="unexpected keys"):
             validate_exact_keys({"a", "b", "c"}, {"a", "b"}, "keys")
+        with pytest.raises(ValueError, match="missing keys"):
+            validate_allowed_keys({"b"}, {"a", "b"}, "keys", required={"a"})
+        with pytest.raises(ValueError, match="unexpected keys"):
+            validate_allowed_keys({"a", "d"}, {"a", "b"}, "keys", required={"a"})
 
 
 class TestLoadYamlDict:

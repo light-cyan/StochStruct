@@ -17,7 +17,7 @@ def normal_cdf(x: float) -> float:
     """Evaluate the standard normal CDF, supporting +/-inf endpoints."""
     if math.isinf(x):
         return 0.0 if x < 0.0 else 1.0
-    return float(_STD_NORMAL.cdf(x))
+    return _STD_NORMAL.cdf(x)
 
 
 def normal_inv_cdf(p: float) -> float:
@@ -26,7 +26,7 @@ def normal_inv_cdf(p: float) -> float:
         p = _PROB_MIN
     elif p > _PROB_MAX:
         p = _PROB_MAX
-    return float(_STD_NORMAL.inv_cdf(p))
+    return _STD_NORMAL.inv_cdf(p)
 
 
 def sample_constant(value: T, n: int) -> list[T]:
@@ -118,7 +118,7 @@ def sample_truncnorm_float(
     for k in range(n):
         u_k = (k + rng.random()) / n
         p_k = cdf_a + u_k * cdf_span
-        z_k = float(mean + std * normal_inv_cdf(p_k))
+        z_k = mean + std * normal_inv_cdf(p_k)
         if min_f is not None and z_k < min_f:
             z_k = min_f
         if max_f is not None and z_k > max_f:
@@ -146,17 +146,12 @@ def sample_truncnorm_int(
         u_k = (k + rng.random()) / n
         p_k = cdf_a + u_k * cdf_span
         z_k = mean + std * normal_inv_cdf(p_k)
-        if math.isinf(z_k):
-            if z_k < 0.0 and min_bound is not None:
-                val = min_bound
-            elif z_k > 0.0 and max_bound is not None:
-                val = max_bound
-            else:
-                raise OverflowError(
-                    "Truncated normal sample overflowed float64 on unbounded side"
-                )
+        if z_k == -math.inf and min_bound is not None:
+            val = min_bound
+        elif z_k == math.inf and max_bound is not None:
+            val = max_bound
         else:
-            val = int(round(z_k))
+            val = round(z_k)
             if min_bound is not None and val < min_bound:
                 val = min_bound
             if max_bound is not None and val > max_bound:

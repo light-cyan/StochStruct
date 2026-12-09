@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING, Any
 from stochstruct._common import (
     load_yaml_dict,
     parse_optional_int_bounds,
+    parse_optional_real_bounds,
+    validate_allowed_keys,
     validate_exact_keys,
     validate_finite_real,
     validate_str_dict,
@@ -87,7 +89,7 @@ CompiledLeafSpec = (
 class GroupDistNode:
     """Compiled internal group distribution node ordered to match Schema."""
 
-    children: tuple[tuple[str, DistNode], ...]
+    children: tuple[DistNode, ...]
 
 
 @dataclass(frozen=True)
@@ -177,8 +179,7 @@ def _compile_truncnorm_cdfs(
                 f"truncnorm parameters at {path!r} overflow float64 on unbounded lower side"
             )
     if not has_max:
-        p_hi = max(cdf_b, cdf_a + (cdf_b - cdf_a))
-        z_hi = mean_f + std_f * normal_inv_cdf(p_hi)
+        z_hi = mean_f + std_f * normal_inv_cdf(cdf_b)
         if not math.isfinite(z_hi):
             raise ValueError(
                 f"truncnorm parameters at {path!r} overflow float64 on unbounded upper side"
@@ -238,18 +239,12 @@ def _compile_truncnorm(
             f"{type(schema_node).__name__}"
         )
     cfg_dict = validate_str_dict(cfg, f"'truncnorm' config at {path!r}")
-
-    keys = set(cfg_dict.keys())
-    if "mean" not in keys or "std" not in keys:
-        missing = sorted({"mean", "std"} - keys)
-        raise ValueError(
-            f"Missing required keys {missing!r} in 'truncnorm' at {path!r}"
-        )
-    extra = keys - {"mean", "std", "min", "max"}
-    if extra:
-        raise ValueError(
-            f"Unexpected keys {sorted(extra)!r} in 'truncnorm' at {path!r}"
-        )
+    validate_allowed_keys(
+        cfg_dict.keys(),
+        {"mean", "std", "min", "max"},
+        f"'truncnorm' config at {path!r}",
+        required={"mean", "std"},
+    )
 
     mean_f = float(
         validate_finite_real(cfg_dict["mean"], f"truncnorm 'mean' at {path!r}")
@@ -300,25 +295,9 @@ def _compile_truncnorm(
             max_bound=t_max,
         )
 
-    f_min: int | float | None = (
-        validate_finite_real(
-            cfg_dict["min"], f"float truncnorm 'min' at {path!r}"
-        )
-        if "min" in cfg_dict
-        else None
+    f_min, f_max = parse_optional_real_bounds(
+        cfg_dict, f"Float truncnorm at {path!r}", strict=True
     )
-    f_max: int | float | None = (
-        validate_finite_real(
-            cfg_dict["max"], f"float truncnorm 'max' at {path!r}"
-        )
-        if "max" in cfg_dict
-        else None
-    )
-
-    if f_min is not None and f_max is not None and not (f_min < f_max):
-        raise ValueError(
-            f"Float truncnorm at {path!r} requires min ({f_min}) < max ({f_max})"
-        )
     _validate_schema_bounds(schema_node, f_min, f_max, "Float truncnorm", path)
 
     clamp_min: float | None = ceil_to_float(f_min) if f_min is not None else None
@@ -372,11 +351,11 @@ def _compile_node(
         branches: list[tuple[Predicate, DistNode]] = []
         for idx in range(len(raw_node) - 1):
             item = raw_node[idx]
-            if set(item.keys()) != {"when", "then"}:
-                raise ValueError(
-                    f"Conditional branch entry {idx} at {location!r} must have "
-                    f"exact keys {{'when', 'then'}}, got {sorted(item.keys())!r}"
-                )
+            validate_exact_keys(
+                item.keys(),
+                {"when", "then"},
+                f"Conditional branch entry {idx} at {location!r}",
+            )
             pred = compile_predicate(item["when"], merged_param_schema)
             body = _compile_node(
                 schema_node, item["then"], merged_param_schema, path
@@ -384,11 +363,11 @@ def _compile_node(
             branches.append((pred, body))
 
         last_item = raw_node[-1]
-        if set(last_item.keys()) != {"default"}:
-            raise ValueError(
-                f"Final conditional branch entry at {location!r} must have "
-                f"exact key {{'default'}}, got {sorted(last_item.keys())!r}"
-            )
+        validate_exact_keys(
+            last_item.keys(),
+            {"default"},
+            f"Final conditional branch entry at {location!r}",
+        )
         default_node = _compile_node(
             schema_node, last_item["default"], merged_param_schema, path
         )
@@ -402,13 +381,14 @@ def _compile_node(
             f"Group distribution keys at {location!r} do not match schema",
         )
 
-        children: list[tuple[str, DistNode]] = []
+        children: list[DistNode] = []
         for key, child_schema in schema_node.children.items():
             child_path = f"{path}.{key}" if path else key
-            child_dist = _compile_node(
-                child_schema, raw_node[key], merged_param_schema, child_path
+            children.append(
+                _compile_node(
+                    child_schema, raw_node[key], merged_param_schema, child_path
+                )
             )
-            children.append((key, child_dist))
         return GroupDistNode(children=tuple(children))
 
     if isinstance(raw_node, dict):
@@ -452,7 +432,7 @@ def _resolve_node(
         node = chosen if chosen is not None else node.default
 
     if isinstance(node, GroupDistNode):
-        for _, child in node.children:
+        for child in node.children:
             _resolve_node(child, params, out)
     else:
         out.append(node)

@@ -20,7 +20,7 @@ from stochstruct.schema import (
 )
 
 
-from conftest import (
+from _helpers import (
     DictSub as _DictSub,
     FloatSub as _FloatSub,
     IntSub as _IntSub,
@@ -60,22 +60,19 @@ class TestSchemaParsingAndStructure:
             "geometry.radius",
             "geometry.offset_x",
         ]
-        assert list(schema._leaf_map) == expected_paths
+        assert list(schema._ensure_leaf_map()) == expected_paths
         assert isinstance(schema._get_leaf("object_count"), IntLeaf)
         assert schema._get_leaf("object_count") == IntLeaf(min_bound=1, max_bound=12)
         assert schema._get_leaf("appearance.palette") == EnumLeaf(
             elem_type=str,
-            values=("warm", "cool", "neutral"),
             value_set=frozenset({"warm", "cool", "neutral"}),
         )
         assert schema._get_leaf("appearance.priority") == EnumLeaf(
             elem_type=int,
-            values=(1, 2, 3),
             value_set=frozenset({1, 2, 3}),
         )
         assert schema._get_leaf("appearance.scale_factor") == EnumLeaf(
             elem_type=float,
-            values=(0.25, 0.5, 1.0, 2.0),
             value_set=frozenset({0.25, 0.5, 1.0, 2.0}),
         )
         assert schema._get_leaf("appearance.visible") == BoolLeaf()
@@ -288,7 +285,7 @@ class TestLeafValidateValue:
                 leaf.validate_value(bad)
 
     def test_enum_leaf_str_validate_value(self) -> None:
-        leaf = EnumLeaf(str, ("a", "b"), frozenset({"a", "b"}))
+        leaf = EnumLeaf(str, frozenset({"a", "b"}))
         assert leaf.validate_value("a") == "a"
         with pytest.raises(TypeError):
             leaf.validate_value(1)
@@ -298,7 +295,7 @@ class TestLeafValidateValue:
             leaf.validate_value("c")
 
     def test_enum_leaf_int_validate_value(self) -> None:
-        leaf = EnumLeaf(int, (1, 2), frozenset({1, 2}))
+        leaf = EnumLeaf(int, frozenset({1, 2}))
         assert leaf.validate_value(1) == 1
         for bad in (True, 1.0, "1", _IntSub(1)):
             with pytest.raises(TypeError):
@@ -307,7 +304,7 @@ class TestLeafValidateValue:
             leaf.validate_value(3)
 
     def test_enum_leaf_float_validate_value(self) -> None:
-        leaf = EnumLeaf(float, (0.0, 1.5), frozenset({0.0, 1.5}))
+        leaf = EnumLeaf(float, frozenset({0.0, 1.5}))
         assert leaf.validate_value(1.5) == 1.5
         assert leaf.validate_value(-0.0) == 0.0
         for bad in (0, 1, True, "1.5", _FloatSub(1.5)):
@@ -372,8 +369,10 @@ class TestSchemaLookupAndChildSchema:
                 "outer": {"inner": {"x": {"type": "int"}}},
             }
         )
+        assert schema._leaf_map is None
         assert schema._child_schemas == {}
         outer1 = schema._child_schema("outer")
+        assert outer1._leaf_map is None
         assert set(schema._child_schemas.keys()) == {"outer"}
         outer2 = schema._child_schema("outer")
         assert outer1 is outer2

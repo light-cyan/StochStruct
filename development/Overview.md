@@ -8,7 +8,7 @@
 - `_common.py`：提供标识符与路径解析、严格标量与数值校验、字符串键字典与键集合匹配校验及 YAML 安全加载工具。
 - `schema.py`：依赖 `_common`，负责编译只读模式树、叶子值域描述、路径寻址、结构等价比较及外部参数树合并。
 - `struct.py`：依赖 `_common` 与 `schema`，负责只读结构化数据实体、子 `Struct` 层级访问与批量组装接口。
-- `predicate.py`：依赖 `_common`、`schema` 与 `struct`，独立负责外部参数谓词的静态编译与短路求值。
+- `predicate.py`：依赖 `_common` 与 `schema`，独立负责外部参数谓词的静态编译与短路求值。
 - `algorithms.py`：仅依赖 Python 标准库（`math`、`random`、`statistics`），独立提供无状态正态数值工具与一维批量随机采样算法。
 - `distribution.py`：依赖 `_common`、`schema`、`predicate` 与 `algorithms`，负责 `DistributionSpec` 封装、分布树静态编译与运行期生效叶子解析。
 - `sampler.py`：依赖 `_common`、`distribution`、`algorithms` 与 `struct`，负责随机流与外部参数状态管理、逐叶采样洗牌及 `Struct` 批量构造。
@@ -22,7 +22,7 @@
 
 
 ## 公共基础与内置异常约定
-`_common.py` 提供四类底层能力：① 合法标识符与 `.` 路径切分校验；② 严格标量判别与有限数值/整型区间边界校验（`is_strict_bool`、`is_strict_int`、`is_strict_str`、`validate_finite_float`、`validate_finite_real`、`parse_optional_int_bounds`）；③ 严格字符串键 `dict` 与精确键集合匹配校验（`validate_str_dict`、`validate_exact_keys`）；④ 基于 `yaml.safe_load` 读取文件并校验顶层为 `dict` 的通用加载器。
+`_common.py` 提供四类底层能力：① 合法标识符与 `.` 路径切分校验（`is_valid_identifier`、`validate_identifier`、`split_path`）；② 严格标量判别与有限数值、可选区间边界校验（`is_strict_bool`、`is_strict_int`、`is_strict_str`、`validate_finite_float`、`validate_finite_real`、`parse_optional_int_bounds`、`parse_optional_real_bounds`）；③ 严格字符串键 `dict` 与必需/允许键集合校验（`validate_str_dict`、`validate_allowed_keys`、`validate_exact_keys`）；④ 基于 `yaml.safe_load` 读取 UTF-8 文件并校验顶层为 `dict` 的通用加载器（`load_yaml_dict`）。
 
 全包统一使用 Python 内置异常按语义表达错误：
 

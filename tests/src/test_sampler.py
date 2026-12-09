@@ -13,7 +13,7 @@ from stochstruct.schema import Schema
 from stochstruct.struct import Struct
 
 
-from conftest import DictSub, IntSub, StrSub
+from _helpers import DictSub, IntSub, StrSub
 
 
 def _make_simple_dist() -> tuple[Schema, Distribution]:

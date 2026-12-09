@@ -20,7 +20,7 @@ from stochstruct.schema import Schema, merge_param_schemas
 from stochstruct.struct import Struct
 
 
-from conftest import (
+from _helpers import (
     DictSub as _DictSub,
     ListSub as _ListSub,
     StrSub as _StrSub,
