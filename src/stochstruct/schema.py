@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import math
-import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+import os
 from types import MappingProxyType
 from typing import Any
 
@@ -14,8 +13,12 @@ from stochstruct._common import (
     is_strict_int,
     is_strict_str,
     load_yaml_dict,
+    parse_optional_int_bounds,
     split_path,
+    validate_finite_float,
+    validate_finite_real,
     validate_identifier,
+    validate_str_dict,
 )
 
 
@@ -47,10 +50,7 @@ class EnumLeaf:
             if not is_strict_int(value):
                 raise TypeError(f"Expected int for enum, got {type(value).__name__}")
         elif self.elem_type is float:
-            if type(value) is not float:
-                raise TypeError(f"Expected float for enum, got {type(value).__name__}")
-            if not math.isfinite(value):
-                raise ValueError(f"Expected finite float for enum, got {value!r}")
+            validate_finite_float(value, "Enum float value")
         else:
             raise TypeError(f"Unsupported enum element type: {self.elem_type!r}")
         if value not in self.value_set:
@@ -85,15 +85,12 @@ class FloatLeaf:
 
     def validate_value(self, value: object) -> float:
         """Validate that value is a finite strict float within [min_bound, max_bound]."""
-        if type(value) is not float:
-            raise TypeError(f"Expected float, got {type(value).__name__}")
-        if not math.isfinite(value):
-            raise ValueError(f"Expected finite float, got {value!r}")
-        if self.min_bound is not None and value < self.min_bound:
-            raise ValueError(f"Value {value} is below minimum {self.min_bound}")
-        if self.max_bound is not None and value > self.max_bound:
-            raise ValueError(f"Value {value} is above maximum {self.max_bound}")
-        return value
+        fval = validate_finite_float(value, "Float value")
+        if self.min_bound is not None and fval < self.min_bound:
+            raise ValueError(f"Value {fval} is below minimum {self.min_bound}")
+        if self.max_bound is not None and fval > self.max_bound:
+            raise ValueError(f"Value {fval} is above maximum {self.max_bound}")
+        return fval
 
 
 LeafNode = BoolLeaf | EnumLeaf | IntLeaf | FloatLeaf
@@ -110,33 +107,9 @@ class GroupNode:
             object.__setattr__(self, "children", MappingProxyType(dict(self.children)))
 
 
-def _parse_float_bound(value: object, bound_name: str, path: str) -> int | float:
-    """Parse a finite real number bound (int or finite float), preserving exact value."""
-    if type(value) not in (int, float):
-        raise TypeError(
-            f"Float leaf {bound_name!r} at {path!r} must be int or float, "
-            f"got {type(value).__name__}"
-        )
-    try:
-        as_float = float(value)
-    except OverflowError as exc:
-        raise ValueError(
-            f"Float leaf {bound_name!r} at {path!r} overflows float: {value!r}"
-        ) from exc
-    if not math.isfinite(as_float):
-        raise ValueError(
-            f"Float leaf {bound_name!r} at {path!r} must be finite, got {value!r}"
-        )
-    return value
-
-
 def _parse_leaf(defn: dict[Any, Any], path: str) -> LeafNode:
     """Parse a leaf definition mapping containing 'type'."""
-    for key in defn:
-        if type(key) is not str:
-            raise TypeError(
-                f"Leaf definition keys at {path!r} must be str, got {type(key).__name__}"
-            )
+    validate_str_dict(defn, f"Leaf definition at {path!r}")
 
     leaf_type = defn["type"]
     if type(leaf_type) is not str:
@@ -183,10 +156,8 @@ def _parse_leaf(defn: dict[Any, Any], path: str) -> LeafNode:
                     f"Enum values at {path!r} must have uniform type {elem_type.__name__}, "
                     f"got {type(item).__name__}"
                 )
-            if elem_type is float and not math.isfinite(item):
-                raise ValueError(
-                    f"Enum float values at {path!r} must be finite, got {item!r}"
-                )
+            if elem_type is float:
+                validate_finite_float(item, f"Enum float value at {path!r}")
 
         values_tuple = tuple(raw_values)
         value_set = frozenset(values_tuple)
@@ -200,26 +171,9 @@ def _parse_leaf(defn: dict[Any, Any], path: str) -> LeafNode:
             raise ValueError(
                 f"Unexpected keys {sorted(extra)!r} in int leaf at {path!r}"
             )
-        min_bound: int | None = None
-        if "min" in defn:
-            raw_min = defn["min"]
-            if not is_strict_int(raw_min):
-                raise TypeError(
-                    f"Int leaf 'min' at {path!r} must be int, got {type(raw_min).__name__}"
-                )
-            min_bound = raw_min
-        max_bound: int | None = None
-        if "max" in defn:
-            raw_max = defn["max"]
-            if not is_strict_int(raw_max):
-                raise TypeError(
-                    f"Int leaf 'max' at {path!r} must be int, got {type(raw_max).__name__}"
-                )
-            max_bound = raw_max
-        if min_bound is not None and max_bound is not None and min_bound > max_bound:
-            raise ValueError(
-                f"Int leaf at {path!r} has min ({min_bound}) > max ({max_bound})"
-            )
+        min_bound, max_bound = parse_optional_int_bounds(
+            defn, f"Int leaf at {path!r}"
+        )
         return IntLeaf(min_bound=min_bound, max_bound=max_bound)
 
     if leaf_type == "float":
@@ -229,10 +183,14 @@ def _parse_leaf(defn: dict[Any, Any], path: str) -> LeafNode:
                 f"Unexpected keys {sorted(extra)!r} in float leaf at {path!r}"
             )
         fmin_bound = (
-            _parse_float_bound(defn["min"], "min", path) if "min" in defn else None
+            validate_finite_real(defn["min"], f"Float leaf 'min' at {path!r}")
+            if "min" in defn
+            else None
         )
         fmax_bound = (
-            _parse_float_bound(defn["max"], "max", path) if "max" in defn else None
+            validate_finite_real(defn["max"], f"Float leaf 'max' at {path!r}")
+            if "max" in defn
+            else None
         )
         if (
             fmin_bound is not None
@@ -248,14 +206,7 @@ def _parse_leaf(defn: dict[Any, Any], path: str) -> LeafNode:
 
 
 def _parse_group(mapping: dict[Any, Any], prefix: str) -> GroupNode:
-    """Recursively parse an internal group mapping into a GroupNode."""
-    if type(mapping) is not dict:
-        location = f"at {prefix!r}" if prefix else "at schema root"
-        raise TypeError(f"Expected dict {location}, got {type(mapping).__name__}")
-    if len(mapping) == 0:
-        location = f"at {prefix!r}" if prefix else "at schema root"
-        raise ValueError(f"Group mapping {location} must be non-empty")
-
+    """Recursively parse a validated non-empty group mapping into a GroupNode."""
     children: dict[str, GroupNode | LeafNode] = {}
     for key, child in mapping.items():
         validate_identifier(key, context="field name")
@@ -277,16 +228,14 @@ def _parse_group(mapping: dict[Any, Any], prefix: str) -> GroupNode:
 def _collect_leaves(
     group: GroupNode,
     prefix: str,
-    leaves: list[tuple[str, LeafNode]],
     leaf_map: dict[str, LeafNode],
 ) -> None:
-    """Populate leaves list and path lookup table in deterministic depth-first order."""
+    """Populate path lookup table in deterministic depth-first order."""
     for key, child in group.children.items():
         path = f"{prefix}.{key}" if prefix else key
         if isinstance(child, GroupNode):
-            _collect_leaves(child, path, leaves, leaf_map)
+            _collect_leaves(child, path, leaf_map)
         else:
-            leaves.append((path, child))
             leaf_map[path] = child
 
 
@@ -310,8 +259,9 @@ def _nodes_equal(a: GroupNode | LeafNode, b: GroupNode | LeafNode) -> bool:
 class Schema:
     """Immutable compiled schema tree describing fixed topology and leaf domains."""
 
+    __slots__ = ("_root", "_leaf_map", "_child_schemas")
+
     _root: GroupNode
-    _leaves: tuple[tuple[str, LeafNode], ...]
     _leaf_map: dict[str, LeafNode]
     _child_schemas: dict[str, Schema]
 
@@ -325,16 +275,10 @@ class Schema:
 
     def _init_from_group(self, root: GroupNode) -> None:
         self._root = root
-        leaves: list[tuple[str, LeafNode]] = []
         leaf_map: dict[str, LeafNode] = {}
-        _collect_leaves(root, "", leaves, leaf_map)
-        self._leaves = tuple(leaves)
+        _collect_leaves(root, "", leaf_map)
         self._leaf_map = leaf_map
-        self._child_schemas = {
-            key: Schema._from_group(child)
-            for key, child in root.children.items()
-            if isinstance(child, GroupNode)
-        }
+        self._child_schemas = {}
 
     @classmethod
     def _from_group(cls, root: GroupNode) -> Schema:
@@ -349,21 +293,11 @@ class Schema:
         return cls(load_yaml_dict(filename))
 
     @property
-    def root(self) -> GroupNode:
-        """Return the root GroupNode of this schema."""
-        return self._root
-
-    @property
-    def leaves(self) -> tuple[tuple[str, LeafNode], ...]:
-        """Return all (path, LeafNode) pairs in deterministic depth-first order."""
-        return self._leaves
-
-    @property
-    def leaf_count(self) -> int:
+    def _leaf_count(self) -> int:
         """Return the total number of leaves in this schema."""
-        return len(self._leaves)
+        return len(self._leaf_map)
 
-    def get_leaf(self, path: str) -> LeafNode:
+    def _get_leaf(self, path: str) -> LeafNode:
         """Look up a leaf node by dot-separated path in O(1) time."""
         split_path(path, context="leaf path")
         leaf = self._leaf_map.get(path)
@@ -371,13 +305,19 @@ class Schema:
             raise ValueError(f"Leaf path {path!r} does not exist in schema")
         return leaf
 
-    def child_schema(self, key: str) -> Schema:
-        """Return the cached child Schema for a direct GroupNode field."""
-        if key in self._child_schemas:
-            return self._child_schemas[key]
-        if key in self._root.children:
+    def _child_schema(self, key: str) -> Schema:
+        """Return and lazily cache the child Schema for a direct GroupNode field."""
+        cached = self._child_schemas.get(key)
+        if cached is not None:
+            return cached
+        child = self._root.children.get(key)
+        if child is None:
+            raise KeyError(key)
+        if not isinstance(child, GroupNode):
             raise ValueError(f"Field {key!r} is a leaf node, not a group")
-        raise KeyError(key)
+        child_schema = Schema._from_group(child)
+        self._child_schemas[key] = child_schema
+        return child_schema
 
     def __eq__(self, other: object) -> bool:
         if self is other:
@@ -387,7 +327,7 @@ class Schema:
         return _nodes_equal(self._root, other._root)
 
     def __repr__(self) -> str:
-        return f"Schema(leaf_count={len(self._leaves)})"
+        return f"Schema(leaf_count={len(self._leaf_map)})"
 
 
 def merge_param_schemas(param_schemas: dict[str, Schema]) -> Schema:
@@ -407,6 +347,6 @@ def merge_param_schemas(param_schemas: dict[str, Schema]) -> Schema:
                 f"param_schemas[{key!r}] must be a Schema instance, "
                 f"got {type(schema).__name__}"
             )
-        children[key] = schema.root
+        children[key] = schema._root
 
     return Schema._from_group(GroupNode(children=MappingProxyType(children)))

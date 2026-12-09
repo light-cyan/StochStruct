@@ -20,16 +20,11 @@ from stochstruct.schema import Schema, merge_param_schemas
 from stochstruct.struct import Struct
 
 
-class _DictSub(dict):
-    pass
-
-
-class _ListSub(list):
-    pass
-
-
-class _StrSub(str):
-    pass
+from conftest import (
+    DictSub as _DictSub,
+    ListSub as _ListSub,
+    StrSub as _StrSub,
+)
 
 
 class _SpyPred(Predicate):

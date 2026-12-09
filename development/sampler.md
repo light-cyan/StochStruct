@@ -9,5 +9,5 @@
 
 ## 内部结构与实现方法
 - **状态字段**：实例维护只读引用 `_distribution`、独立随机数生成器 `_rng: random.Random` 及 `_params: dict[str, Struct] | None`。
-- **外部参数校验与绑定**：`set_params` 先校验 `params` 为 `dict` 且 `params.keys() == param_schemas.keys()`（未声明外部参数时要求空字典），再逐项校验 `isinstance(val, Struct)` 与 `val.schema == param_schemas[k]`，通过后保存浅拷贝字典到 `_params`。
-- **无偏批量采样流水线**：`sample_n(n)` 校验 `is_strict_int(n)` 与 `n >= 0`，`n == 0` 直接返回 `[]`；当 `param_schemas` 非空且 `_params is None` 时抛出 `RuntimeError`；随后依次执行：① 调用 `_distribution.resolve_leaves(_params)` 获取本次生效的 `d` 个预编译叶子原语；② 按叶子原语类型分发至 `algorithms.py`（`sample_constant`、`sample_weights`、`sample_truncnorm_float`、`sample_truncnorm_int`）生成 `d` 条长度为 `n` 的序列；③ 对每条序列独立调用 `algorithms.shuffle_sequence(seq, self._rng)`；④ 调用 `Struct` 内部批量构造接口将 `d` 条序列按目标 `Schema` 拓扑组装为 `n` 个 `Struct` 并返回。
+- **外部参数校验与绑定**：`set_params` 调用 `_common.py` 校验字符串键 `dict` 与键集合匹配 `_distribution._param_schemas.keys()`，并逐项校验 `isinstance(val, Struct)` 与 `val.schema == _param_schemas[k]`，全部通过后保存浅拷贝字典到 `_params`。
+- **无偏批量采样流水线**：`sample_n(n)` 校验 `is_strict_int(n)` 与 `n >= 0`，`n == 0` 直接返回 `[]`；当 `_param_schemas` 非空且 `_params is None` 时抛出 `RuntimeError`；随后依次执行：① 调用 `_distribution._resolve_leaves(_params)` 获取本次生效的 `d` 个预编译叶子原语；② 按 `ConstantSpec`、`WeightsSpec`、`IntTruncNormSpec`、`FloatTruncNormSpec` 分发至 `algorithms.py`（`sample_constant`、`sample_weights`、`sample_truncnorm_int`、`sample_truncnorm_float`）生成 `d` 条长度为 `n` 的序列；③ 对每条序列独立调用 `algorithms.shuffle_sequence(seq, self._rng)`；④ 调用 `Struct._from_columns` 将 `d` 条序列按 `_distribution._schema` 拓扑组装为 `n` 个 `Struct` 并返回。

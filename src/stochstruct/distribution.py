@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import copy
+from dataclasses import dataclass
 import math
 import os
-from collections.abc import Mapping
-from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
-from stochstruct._common import is_strict_int, load_yaml_dict
+from stochstruct._common import (
+    load_yaml_dict,
+    parse_optional_int_bounds,
+    validate_exact_keys,
+    validate_finite_real,
+    validate_str_dict,
+)
 from stochstruct.algorithms import (
     ceil_to_float,
     floor_to_float,
@@ -49,19 +55,32 @@ class WeightsSpec:
 
 
 @dataclass(frozen=True)
-class TruncNormSpec:
-    """Compiled truncated normal leaf distribution for int or float leaves."""
+class IntTruncNormSpec:
+    """Compiled truncated normal leaf distribution for int leaves."""
 
-    is_int: bool
     mean: float
     std: float
     cdf_a: float
     cdf_b: float
-    min_bound: int | float | None
-    max_bound: int | float | None
+    min_bound: int | None
+    max_bound: int | None
 
 
-CompiledLeafSpec = ConstantSpec | WeightsSpec | TruncNormSpec
+@dataclass(frozen=True)
+class FloatTruncNormSpec:
+    """Compiled truncated normal leaf distribution for float leaves."""
+
+    mean: float
+    std: float
+    cdf_a: float
+    cdf_b: float
+    min_bound: float | None
+    max_bound: float | None
+
+
+CompiledLeafSpec = (
+    ConstantSpec | WeightsSpec | IntTruncNormSpec | FloatTruncNormSpec
+)
 
 
 @dataclass(frozen=True)
@@ -102,28 +121,6 @@ class DistributionSpec:
         return cls(load_yaml_dict(filename))
 
 
-def _parse_exact_finite_real(value: object, name: str, path: str) -> int | float:
-    """Parse a strict int or finite strict float, preserving exact int/float value."""
-    if type(value) not in (int, float):
-        raise TypeError(
-            f"{name} at {path!r} must be int or float, got {type(value).__name__}"
-        )
-    try:
-        as_float = float(value)
-    except OverflowError as exc:
-        raise ValueError(
-            f"{name} at {path!r} overflows float: {value!r}"
-        ) from exc
-    if not math.isfinite(as_float):
-        raise ValueError(f"{name} at {path!r} must be finite, got {value!r}")
-    return value
-
-
-def _parse_finite_real(value: object, name: str, path: str) -> float:
-    """Parse a strict int or finite strict float into a float."""
-    return float(_parse_exact_finite_real(value, name, path))
-
-
 def _standardized_cdf(bound: float, mean_f: float, std_f: float) -> float:
     """Evaluate Phi((bound - mean_f) / std_f) without intermediate subtraction overflow."""
     if math.isinf(bound):
@@ -133,16 +130,46 @@ def _standardized_cdf(bound: float, mean_f: float, std_f: float) -> float:
     return normal_cdf(z)
 
 
-def _validate_truncnorm_finite_support(
+def _validate_schema_bounds(
+    schema_node: IntLeaf | FloatLeaf,
+    raw_min: int | float | None,
+    raw_max: int | float | None,
+    label: str,
+    path: str,
+) -> None:
+    """Verify that truncnorm [min, max] lies within the Schema leaf bounds."""
+    if schema_node.min_bound is not None and (
+        raw_min is None or raw_min < schema_node.min_bound
+    ):
+        raise ValueError(
+            f"{label} 'min' ({raw_min!r}) at {path!r} violates "
+            f"schema min ({schema_node.min_bound})"
+        )
+    if schema_node.max_bound is not None and (
+        raw_max is None or raw_max > schema_node.max_bound
+    ):
+        raise ValueError(
+            f"{label} 'max' ({raw_max!r}) at {path!r} violates "
+            f"schema max ({schema_node.max_bound})"
+        )
+
+
+def _compile_truncnorm_cdfs(
+    a: float,
+    b: float,
     mean_f: float,
     std_f: float,
-    cdf_a: float,
-    cdf_b: float,
     has_min: bool,
     has_max: bool,
     path: str,
-) -> None:
-    """Ensure unbounded truncnorm sides cannot overflow float64 during inverse-CDF sampling."""
+) -> tuple[float, float]:
+    """Compute endpoint CDFs and verify positive float64 mass and finite support."""
+    cdf_a = _standardized_cdf(a, mean_f, std_f)
+    cdf_b = _standardized_cdf(b, mean_f, std_f)
+    if not (cdf_b - cdf_a > 0.0):
+        raise ValueError(
+            f"truncnorm interval at {path!r} has zero probability mass in float64"
+        )
     if not has_min:
         z_lo = mean_f + std_f * normal_inv_cdf(cdf_a)
         if not math.isfinite(z_lo):
@@ -156,6 +183,7 @@ def _validate_truncnorm_finite_support(
             raise ValueError(
                 f"truncnorm parameters at {path!r} overflow float64 on unbounded upper side"
             )
+    return cdf_a, cdf_b
 
 
 def _compile_weights(
@@ -179,7 +207,7 @@ def _compile_weights(
 
     for cand_key, raw_w in raw_weights.items():
         cand = schema_node.validate_value(cand_key)
-        w_f = _parse_finite_real(raw_w, "weight", path)
+        w_f = float(validate_finite_real(raw_w, f"weight at {path!r}"))
         if w_f < 0.0:
             raise ValueError(
                 f"Weight for candidate {cand!r} at {path!r} must be >= 0, got {raw_w!r}"
@@ -202,24 +230,16 @@ def _compile_weights(
 
 def _compile_truncnorm(
     schema_node: LeafNode, cfg: Any, path: str
-) -> TruncNormSpec:
+) -> IntTruncNormSpec | FloatTruncNormSpec:
     """Validate and compile a truncnorm primitive for int or float leaves."""
     if not isinstance(schema_node, (IntLeaf, FloatLeaf)):
         raise ValueError(
             f"'truncnorm' primitive at {path!r} is not supported for "
             f"{type(schema_node).__name__}"
         )
-    if type(cfg) is not dict:
-        raise TypeError(
-            f"'truncnorm' config at {path!r} must be dict, got {type(cfg).__name__}"
-        )
-    for k in cfg:
-        if type(k) is not str:
-            raise TypeError(
-                f"'truncnorm' keys at {path!r} must be str, got {type(k).__name__}"
-            )
+    cfg_dict = validate_str_dict(cfg, f"'truncnorm' config at {path!r}")
 
-    keys = set(cfg.keys())
+    keys = set(cfg_dict.keys())
     if "mean" not in keys or "std" not in keys:
         missing = sorted({"mean", "std"} - keys)
         raise ValueError(
@@ -231,53 +251,22 @@ def _compile_truncnorm(
             f"Unexpected keys {sorted(extra)!r} in 'truncnorm' at {path!r}"
         )
 
-    mean_f = _parse_finite_real(cfg["mean"], "truncnorm 'mean'", path)
-    std_f = _parse_finite_real(cfg["std"], "truncnorm 'std'", path)
+    mean_f = float(
+        validate_finite_real(cfg_dict["mean"], f"truncnorm 'mean' at {path!r}")
+    )
+    std_f = float(
+        validate_finite_real(cfg_dict["std"], f"truncnorm 'std' at {path!r}")
+    )
     if std_f <= 0.0:
         raise ValueError(
-            f"truncnorm 'std' at {path!r} must be > 0, got {cfg['std']!r}"
+            f"truncnorm 'std' at {path!r} must be > 0, got {cfg_dict['std']!r}"
         )
 
     if isinstance(schema_node, IntLeaf):
-        t_min: int | None = None
-        if "min" in cfg:
-            raw_min = cfg["min"]
-            if not is_strict_int(raw_min):
-                raise TypeError(
-                    f"Int truncnorm 'min' at {path!r} must be int, "
-                    f"got {type(raw_min).__name__}"
-                )
-            t_min = raw_min
-
-        t_max: int | None = None
-        if "max" in cfg:
-            raw_max = cfg["max"]
-            if not is_strict_int(raw_max):
-                raise TypeError(
-                    f"Int truncnorm 'max' at {path!r} must be int, "
-                    f"got {type(raw_max).__name__}"
-                )
-            t_max = raw_max
-
-        if t_min is not None and t_max is not None and t_min > t_max:
-            raise ValueError(
-                f"Int truncnorm at {path!r} has min ({t_min}) > max ({t_max})"
-            )
-
-        if schema_node.min_bound is not None and (
-            t_min is None or t_min < schema_node.min_bound
-        ):
-            raise ValueError(
-                f"Int truncnorm 'min' ({t_min!r}) at {path!r} violates "
-                f"schema min ({schema_node.min_bound})"
-            )
-        if schema_node.max_bound is not None and (
-            t_max is None or t_max > schema_node.max_bound
-        ):
-            raise ValueError(
-                f"Int truncnorm 'max' ({t_max!r}) at {path!r} violates "
-                f"schema max ({schema_node.max_bound})"
-            )
+        t_min, t_max = parse_optional_int_bounds(
+            cfg_dict, f"Int truncnorm at {path!r}"
+        )
+        _validate_schema_bounds(schema_node, t_min, t_max, "Int truncnorm", path)
 
         if t_min is not None:
             try:
@@ -299,24 +288,10 @@ def _compile_truncnorm(
         else:
             b = math.inf
 
-        cdf_a = _standardized_cdf(a, mean_f, std_f)
-        cdf_b = _standardized_cdf(b, mean_f, std_f)
-        if not (cdf_b - cdf_a > 0.0):
-            raise ValueError(
-                f"truncnorm interval at {path!r} has zero probability mass in float64"
-            )
-        _validate_truncnorm_finite_support(
-            mean_f,
-            std_f,
-            cdf_a,
-            cdf_b,
-            has_min=t_min is not None,
-            has_max=t_max is not None,
-            path=path,
+        cdf_a, cdf_b = _compile_truncnorm_cdfs(
+            a, b, mean_f, std_f, t_min is not None, t_max is not None, path
         )
-
-        return TruncNormSpec(
-            is_int=True,
+        return IntTruncNormSpec(
             mean=mean_f,
             std=std_f,
             cdf_a=cdf_a,
@@ -326,13 +301,17 @@ def _compile_truncnorm(
         )
 
     f_min: int | float | None = (
-        _parse_exact_finite_real(cfg["min"], "float truncnorm 'min'", path)
-        if "min" in cfg
+        validate_finite_real(
+            cfg_dict["min"], f"float truncnorm 'min' at {path!r}"
+        )
+        if "min" in cfg_dict
         else None
     )
     f_max: int | float | None = (
-        _parse_exact_finite_real(cfg["max"], "float truncnorm 'max'", path)
-        if "max" in cfg
+        validate_finite_real(
+            cfg_dict["max"], f"float truncnorm 'max' at {path!r}"
+        )
+        if "max" in cfg_dict
         else None
     )
 
@@ -340,21 +319,7 @@ def _compile_truncnorm(
         raise ValueError(
             f"Float truncnorm at {path!r} requires min ({f_min}) < max ({f_max})"
         )
-
-    if schema_node.min_bound is not None and (
-        f_min is None or f_min < schema_node.min_bound
-    ):
-        raise ValueError(
-            f"Float truncnorm 'min' ({f_min!r}) at {path!r} violates "
-            f"schema min ({schema_node.min_bound})"
-        )
-    if schema_node.max_bound is not None and (
-        f_max is None or f_max > schema_node.max_bound
-    ):
-        raise ValueError(
-            f"Float truncnorm 'max' ({f_max!r}) at {path!r} violates "
-            f"schema max ({schema_node.max_bound})"
-        )
+    _validate_schema_bounds(schema_node, f_min, f_max, "Float truncnorm", path)
 
     clamp_min: float | None = ceil_to_float(f_min) if f_min is not None else None
     clamp_max: float | None = floor_to_float(f_max) if f_max is not None else None
@@ -373,24 +338,10 @@ def _compile_truncnorm(
 
     a = float(f_min) if f_min is not None else -math.inf
     b = float(f_max) if f_max is not None else math.inf
-    cdf_a = _standardized_cdf(a, mean_f, std_f)
-    cdf_b = _standardized_cdf(b, mean_f, std_f)
-    if not (cdf_b - cdf_a > 0.0):
-        raise ValueError(
-            f"truncnorm interval at {path!r} has zero probability mass in float64"
-        )
-    _validate_truncnorm_finite_support(
-        mean_f,
-        std_f,
-        cdf_a,
-        cdf_b,
-        has_min=clamp_min is not None,
-        has_max=clamp_max is not None,
-        path=path,
+    cdf_a, cdf_b = _compile_truncnorm_cdfs(
+        a, b, mean_f, std_f, clamp_min is not None, clamp_max is not None, path
     )
-
-    return TruncNormSpec(
-        is_int=False,
+    return FloatTruncNormSpec(
         mean=mean_f,
         std=std_f,
         cdf_a=cdf_a,
@@ -416,17 +367,7 @@ def _compile_node(
                 f"when/then entry and one default entry"
             )
         for item in raw_node:
-            if type(item) is not dict:
-                raise TypeError(
-                    f"Conditional branch entry at {location!r} must be dict, "
-                    f"got {type(item).__name__}"
-                )
-            for k in item:
-                if type(k) is not str:
-                    raise TypeError(
-                        f"Conditional branch keys at {location!r} must be str, "
-                        f"got {type(k).__name__}"
-                    )
+            validate_str_dict(item, f"Conditional branch entry at {location!r}")
 
         branches: list[tuple[Predicate, DistNode]] = []
         for idx in range(len(raw_node) - 1):
@@ -454,32 +395,12 @@ def _compile_node(
         return BranchDistNode(branches=tuple(branches), default=default_node)
 
     if isinstance(schema_node, GroupNode):
-        if type(raw_node) is not dict:
-            raise TypeError(
-                f"Group distribution at {location!r} must be dict or branch list, "
-                f"got {type(raw_node).__name__}"
-            )
-        for k in raw_node:
-            if type(k) is not str:
-                raise TypeError(
-                    f"Group distribution keys at {location!r} must be str, "
-                    f"got {type(k).__name__}"
-                )
-
-        expected_keys = schema_node.children.keys()
-        actual_keys = raw_node.keys()
-        if actual_keys != expected_keys:
-            missing = sorted(expected_keys - actual_keys)
-            extra = sorted(actual_keys - expected_keys)
-            parts: list[str] = []
-            if missing:
-                parts.append(f"missing keys {missing!r}")
-            if extra:
-                parts.append(f"unexpected keys {extra!r}")
-            raise ValueError(
-                f"Group distribution keys at {location!r} do not match schema: "
-                f"{', '.join(parts)}"
-            )
+        validate_str_dict(raw_node, f"Group distribution at {location!r}")
+        validate_exact_keys(
+            raw_node.keys(),
+            schema_node.children.keys(),
+            f"Group distribution keys at {location!r} do not match schema",
+        )
 
         children: list[tuple[str, DistNode]] = []
         for key, child_schema in schema_node.children.items():
@@ -490,13 +411,8 @@ def _compile_node(
             children.append((key, child_dist))
         return GroupDistNode(children=tuple(children))
 
-    if type(raw_node) is dict:
-        for k in raw_node:
-            if type(k) is not str:
-                raise TypeError(
-                    f"Leaf primitive keys at {location!r} must be str, "
-                    f"got {type(k).__name__}"
-                )
+    if isinstance(raw_node, dict):
+        validate_str_dict(raw_node, f"Leaf primitive at {location!r}")
         if len(raw_node) != 1:
             raise ValueError(
                 f"Leaf primitive dict at {location!r} must have exactly one key, "
@@ -580,24 +496,14 @@ class Distribution:
             stored_param_schemas = MappingProxyType(dict(param_schemas))
 
         root = _compile_node(
-            schema.root, spec._data, merged_param_schema, path=""
+            schema._root, spec._data, merged_param_schema, path=""
         )
 
         self._schema = schema
         self._param_schemas = stored_param_schemas
         self._root = root
 
-    @property
-    def schema(self) -> Schema:
-        """Return the target Schema bound to this distribution."""
-        return self._schema
-
-    @property
-    def param_schemas(self) -> Mapping[str, Schema]:
-        """Return the read-only mapping of bound external parameter Schemas."""
-        return self._param_schemas
-
-    def resolve_leaves(
+    def _resolve_leaves(
         self, params: Mapping[str, Struct] | None
     ) -> list[CompiledLeafSpec]:
         """Resolve active compiled leaf specs in target Schema leaf order."""

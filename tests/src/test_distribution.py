@@ -15,32 +15,20 @@ from stochstruct.distribution import (
     ConstantSpec,
     Distribution,
     DistributionSpec,
+    FloatTruncNormSpec,
     GroupDistNode,
-    TruncNormSpec,
+    IntTruncNormSpec,
     WeightsSpec,
 )
 from stochstruct.schema import Schema
 from stochstruct.struct import Struct
-
-
-class _DictSub(dict):
-    pass
-
-
-class _ListSub(list):
-    pass
-
-
-class _StrSub(str):
-    pass
-
-
-class _IntSub(int):
-    pass
-
-
-class _FloatSub(float):
-    pass
+from conftest import (
+    DictSub as _DictSub,
+    FloatSub as _FloatSub,
+    IntSub as _IntSub,
+    ListSub as _ListSub,
+    StrSub as _StrSub,
+)
 
 
 def _design_schema() -> Schema:
@@ -179,7 +167,7 @@ class TestDistributionSpec:
             }
         )
         dist = Distribution(schema, spec)
-        leaves = dist.resolve_leaves(None)
+        leaves = dist._resolve_leaves(None)
         assert leaves[0] == ConstantSpec(value=True)
         assert leaves[1] == WeightsSpec(
             candidates=("a", "b"), probs=(1.0 / 3.0, 2.0 / 3.0)
@@ -207,7 +195,7 @@ class TestDistributionSpec:
             }
         )
         dist = Distribution(schema, spec)
-        leaves = dist.resolve_leaves(None)
+        leaves = dist._resolve_leaves(None)
         assert leaves == [
             ConstantSpec(value=True),
             WeightsSpec(candidates=(1, 2), probs=(0.4, 0.6)),
@@ -231,26 +219,25 @@ class TestDesignExampleAndBranchResolution:
         spec = DistributionSpec(_design_spec_dict())
         dist = Distribution(schema, spec, param_schemas=param_schemas)
 
-        assert dist.schema is schema
-        assert set(dist.param_schemas.keys()) == {"context", "env"}
+        assert dist._schema is schema
+        assert set(dist._param_schemas.keys()) == {"context", "env"}
         with pytest.raises(TypeError):
-            dist.param_schemas["other"] = schema  # type: ignore[index]
+            dist._param_schemas["other"] = schema  # type: ignore[index]
 
         # Mutating caller dict does not affect stored param_schemas
         param_schemas["extra"] = schema
-        assert set(dist.param_schemas.keys()) == {"context", "env"}
+        assert set(dist._param_schemas.keys()) == {"context", "env"}
 
         base_params = _design_param_schemas()
 
         # Branch 1 via tier == "small"
-        leaves_b1_tier = dist.resolve_leaves(
+        leaves_b1_tier = dist._resolve_leaves(
             _make_design_params(
                 base_params, tier="small", temperature=30.0, indoor=True
             )
         )
-        assert len(leaves_b1_tier) == schema.leaf_count == 7
-        assert leaves_b1_tier[0] == TruncNormSpec(
-            is_int=True,
+        assert len(leaves_b1_tier) == schema._leaf_count == 7
+        assert leaves_b1_tier[0] == IntTruncNormSpec(
             mean=6.0,
             std=2.0,
             cdf_a=normal_cdf((0.5 - 6.0) / 2.0),
@@ -271,8 +258,7 @@ class TestDesignExampleAndBranchResolution:
             probs=(1.0 / 5.0, 3.0 / 5.0, 1.0 / 5.0),
         )
         assert leaves_b1_tier[4] == ConstantSpec(value=True)
-        assert leaves_b1_tier[5] == TruncNormSpec(
-            is_int=False,
+        assert leaves_b1_tier[5] == FloatTruncNormSpec(
             mean=5.0,
             std=1.5,
             cdf_a=normal_cdf((0.5 - 5.0) / 1.5),
@@ -280,8 +266,7 @@ class TestDesignExampleAndBranchResolution:
             min_bound=0.5,
             max_bound=10.0,
         )
-        assert leaves_b1_tier[6] == TruncNormSpec(
-            is_int=False,
+        assert leaves_b1_tier[6] == FloatTruncNormSpec(
             mean=0.0,
             std=4.0,
             cdf_a=0.0,
@@ -291,7 +276,7 @@ class TestDesignExampleAndBranchResolution:
         )
 
         # Branch 1 via temperature <= 5.0 and indoor == False
-        leaves_b1_env = dist.resolve_leaves(
+        leaves_b1_env = dist._resolve_leaves(
             _make_design_params(
                 base_params, tier="large", temperature=5.0, indoor=False
             )
@@ -299,13 +284,12 @@ class TestDesignExampleAndBranchResolution:
         assert leaves_b1_env[5] == leaves_b1_tier[5]
 
         # Branch 2 via tier == "large" and temperature >= 25.0
-        leaves_b2 = dist.resolve_leaves(
+        leaves_b2 = dist._resolve_leaves(
             _make_design_params(
                 base_params, tier="large", temperature=25.0, indoor=True
             )
         )
-        assert leaves_b2[5] == TruncNormSpec(
-            is_int=False,
+        assert leaves_b2[5] == FloatTruncNormSpec(
             mean=30.0,
             std=5.0,
             cdf_a=normal_cdf((10.0 - 30.0) / 5.0),
@@ -315,13 +299,12 @@ class TestDesignExampleAndBranchResolution:
         )
 
         # Default branch
-        leaves_default = dist.resolve_leaves(
+        leaves_default = dist._resolve_leaves(
             _make_design_params(
                 base_params, tier="medium", temperature=20.0, indoor=True
             )
         )
-        assert leaves_default[5] == TruncNormSpec(
-            is_int=False,
+        assert leaves_default[5] == FloatTruncNormSpec(
             mean=15.0,
             std=3.0,
             cdf_a=normal_cdf((0.5 - 15.0) / 3.0),
@@ -387,23 +370,23 @@ class TestDesignExampleAndBranchResolution:
 
         # x=6 matches both >=5 and >=3; first branch wins, nested flag=True wins.
         # Note spec had keys ("b", "a"), but resolve_leaves must follow schema order ("a", "b").
-        assert dist.resolve_leaves(_p(6, True)) == [
+        assert dist._resolve_leaves(_p(6, True)) == [
             ConstantSpec(9),
             ConstantSpec(True),
         ]
-        assert dist.resolve_leaves(_p(6, False)) == [
+        assert dist._resolve_leaves(_p(6, False)) == [
             ConstantSpec(5),
             ConstantSpec(False),
         ]
-        assert dist.resolve_leaves(_p(4, False)) == [
+        assert dist._resolve_leaves(_p(4, False)) == [
             ConstantSpec(3),
             ConstantSpec(True),
         ]
-        assert dist.resolve_leaves(_p(2, True)) == [
+        assert dist._resolve_leaves(_p(2, True)) == [
             ConstantSpec(1),
             ConstantSpec(True),
         ]
-        assert dist.resolve_leaves(_p(2, False)) == [
+        assert dist._resolve_leaves(_p(2, False)) == [
             ConstantSpec(0),
             ConstantSpec(False),
         ]
@@ -418,7 +401,7 @@ class TestDesignExampleAndBranchResolution:
         )
         spec = DistributionSpec({"third": 3.5, "first": 1, "second": False})
         dist = Distribution(schema, spec)
-        assert dist.resolve_leaves(None) == [
+        assert dist._resolve_leaves(None) == [
             ConstantSpec(1),
             ConstantSpec(False),
             ConstantSpec(3.5),
@@ -427,8 +410,15 @@ class TestDesignExampleAndBranchResolution:
     def test_compiled_nodes_are_frozen(self) -> None:
         c = ConstantSpec(value=1)
         w = WeightsSpec(candidates=(1,), probs=(1.0,))
-        t = TruncNormSpec(
-            is_int=True,
+        t = IntTruncNormSpec(
+            mean=0.0,
+            std=1.0,
+            cdf_a=0.0,
+            cdf_b=1.0,
+            min_bound=None,
+            max_bound=None,
+        )
+        tf = FloatTruncNormSpec(
             mean=0.0,
             std=1.0,
             cdf_a=0.0,
@@ -445,6 +435,8 @@ class TestDesignExampleAndBranchResolution:
             w.probs = ()  # type: ignore[misc]
         with pytest.raises(FrozenInstanceError):
             t.mean = 1.0  # type: ignore[misc]
+        with pytest.raises(FrozenInstanceError):
+            tf.mean = 1.0  # type: ignore[misc]
         with pytest.raises(FrozenInstanceError):
             g.children = ()  # type: ignore[misc]
         with pytest.raises(FrozenInstanceError):
@@ -474,7 +466,7 @@ class TestPrimitivesCompilation:
             }
         )
         dist = Distribution(schema, spec)
-        assert dist.resolve_leaves(None) == [
+        assert dist._resolve_leaves(None) == [
             ConstantSpec(False),
             ConstantSpec("\u5927"),
             ConstantSpec(20),
@@ -503,7 +495,7 @@ class TestPrimitivesCompilation:
             }
         )
         dist = Distribution(schema, spec)
-        leaves = dist.resolve_leaves(None)
+        leaves = dist._resolve_leaves(None)
         assert leaves[0] == WeightsSpec(candidates=(False,), probs=(1.0,))
         assert leaves[1] == WeightsSpec(candidates=("b", "c"), probs=(0.25, 0.75))
         assert leaves[2] == WeightsSpec(candidates=(1, 3), probs=(0.25, 0.75))
@@ -528,9 +520,8 @@ class TestPrimitivesCompilation:
             }
         )
         dist = Distribution(schema, spec)
-        leaves = dist.resolve_leaves(None)
-        assert leaves[0] == TruncNormSpec(
-            is_int=True,
+        leaves = dist._resolve_leaves(None)
+        assert leaves[0] == IntTruncNormSpec(
             mean=5.0,
             std=1.0,
             cdf_a=normal_cdf(-0.5),
@@ -538,8 +529,7 @@ class TestPrimitivesCompilation:
             min_bound=5,
             max_bound=5,
         )
-        assert leaves[1] == TruncNormSpec(
-            is_int=True,
+        assert leaves[1] == IntTruncNormSpec(
             mean=0.0,
             std=2.0,
             cdf_a=0.0,
@@ -547,8 +537,7 @@ class TestPrimitivesCompilation:
             min_bound=None,
             max_bound=None,
         )
-        assert leaves[2] == TruncNormSpec(
-            is_int=True,
+        assert leaves[2] == IntTruncNormSpec(
             mean=2.0,
             std=1.0,
             cdf_a=normal_cdf((0.5 - 2.0) / 1.0),
@@ -556,8 +545,7 @@ class TestPrimitivesCompilation:
             min_bound=1,
             max_bound=None,
         )
-        assert leaves[3] == TruncNormSpec(
-            is_int=True,
+        assert leaves[3] == IntTruncNormSpec(
             mean=8.0,
             std=1.0,
             cdf_a=0.0,
@@ -586,9 +574,8 @@ class TestPrimitivesCompilation:
             }
         )
         dist = Distribution(schema, spec)
-        leaves = dist.resolve_leaves(None)
-        assert leaves[0] == TruncNormSpec(
-            is_int=False,
+        leaves = dist._resolve_leaves(None)
+        assert leaves[0] == FloatTruncNormSpec(
             mean=5.0,
             std=2.0,
             cdf_a=normal_cdf((1.0 - 5.0) / 2.0),
@@ -598,8 +585,7 @@ class TestPrimitivesCompilation:
         )
         assert type(leaves[0].min_bound) is float
         assert type(leaves[0].max_bound) is float
-        assert leaves[1] == TruncNormSpec(
-            is_int=False,
+        assert leaves[1] == FloatTruncNormSpec(
             mean=0.0,
             std=1.0,
             cdf_a=0.0,
@@ -660,8 +646,8 @@ class TestConstructorAndParamSchemasValidation:
 
         d_none = Distribution(schema, spec, param_schemas=None)
         d_empty = Distribution(schema, spec, param_schemas={})
-        assert len(d_none.param_schemas) == 0
-        assert len(d_empty.param_schemas) == 0
+        assert len(d_none._param_schemas) == 0
+        assert len(d_empty._param_schemas) == 0
 
         branch_spec = DistributionSpec(
             {
@@ -702,7 +688,7 @@ class TestConstructorAndParamSchemasValidation:
         )
         dist = Distribution(schema, spec, param_schemas={"p": p_schema})
         with pytest.raises(ValueError):
-            dist.resolve_leaves(None)
+            dist._resolve_leaves(None)
 
 
 class TestStructureAndBranchValidation:
@@ -1229,7 +1215,7 @@ class TestLeafPrimitiveValidationErrors:
                 }
             ),
         )
-        assert isinstance(bounded_extreme.resolve_leaves(None)[0], TruncNormSpec)
+        assert isinstance(bounded_extreme._resolve_leaves(None)[0], FloatTruncNormSpec)
 
     def test_constant_validation_errors(self) -> None:
         int_schema = Schema({"x": {"type": "int", "min": 1, "max": 5}})

@@ -89,27 +89,36 @@ The engine is organized as a unidirectional pipeline of five core objects:
 - `Schema`: Defines a fixed-topology tree of internal grouping nodes and typed leaf nodes (`bool`, `enum`, `int`, `float`) with domain constraints. Constructed via `Schema(data: dict)` or `Schema.from_yaml(filename)`.
 - `DistributionSpec`: Encapsulates the raw distribution specification tree. Constructed via `DistributionSpec(data: dict)` or `DistributionSpec.from_yaml(filename)`.
 - `Distribution`: Constructed via `Distribution(schema: Schema, spec: DistributionSpec, param_schemas: dict[str, Schema] | None = None)`. Merges non-empty `param_schemas` into a unified external parameter schema tree, performs static validation of tree isomorphism, predicates (`all`, `any`, `not`, leaf conditions), bounds, and numerical validity, and precompiles all univariate leaf distributions (scalar constants, `weights`, `truncnorm`) across all `when`/`then`/`default` conditional branches.
-- `Struct`: Immutable structured data entity bound to a `Schema` and validated against its domain constraints, used for both external parameter inputs and sampling outputs. Constructed via `Struct(schema: Schema, data: dict)` or `Struct.from_yaml(schema: Schema, filename)`, supporting read-only hierarchical indexing, `.schema`, and `.to_dict()`.
+- `Struct`: Immutable structured data entity bound to a `Schema` and validated against its domain constraints, used for both external parameter inputs and sampling outputs. Constructed via `Struct(schema: Schema, data: dict)` or `Struct.from_yaml(schema: Schema, filename)`, supporting read-only hierarchical indexing (returning child `Struct` instances for internal groups), `.schema`, and `.to_dict()`.
 - `Sampler`: Stateful sampler constructed via `Sampler(distribution: Distribution, seed: int = 0)` with an internal `random.Random` stream, providing `set_seed(seed)`, `set_params(params: dict[str, Struct])`, and `sample_n(n) -> list[Struct]`. Evaluates conditional branches top-down against bound parameters and generates unbiased batches using constant expansion, unbiased randomized quota (`weights`), and equal-probability stratified jittering (`truncnorm`), followed by per-leaf Fisher-Yates shuffling.
+
+Internally, `src/stochstruct/` is structured as a bottom-up DAG of modules: `_common.py` (identifier/path validation, strict scalar type guards, YAML dict loader), `algorithms.py` (stateless standard normal numerics, float bound rounding helpers, and univariate batch sampling/shuffling algorithms), `schema.py` (immutable schema tree, leaf validators, equality, and `param_schemas` merger), `struct.py` (immutable `Struct` entity and column-to-row batch assembly), `predicate.py` (static external parameter predicate compiler and short-circuit evaluator), `distribution.py` (`DistributionSpec`, recursive branch/group/leaf compiler, and top-down leaf resolution), `sampler.py` (stateful `Sampler`), and `__init__.py` (public API exports). All validation and runtime errors use built-in Python exceptions (`TypeError`, `ValueError`, `KeyError`, `RuntimeError`).
 
 Identifiers for schema groups, leaf fields, and `param_schemas` keys match `^[A-Za-z_][A-Za-z0-9_]*$` and exclude the reserved keyword `type`. Tree paths join identifiers with `.` (external parameter leaf paths use `<param_name>.<leaf_path>`).
 
 ### Module and Documentation Entry Points
 > List source module paths, key files, and documentation entry points.
 
-- `design/Overview.md`: Core object pipeline, identifier and path rules, and specification index.
-- `design/schema.md`: Tree structure rules and leaf data types (`bool`, `enum`, `int`, `float`).
-- `design/distribution.md`: Leaf sampling primitives (scalar constants, `weights`, `truncnorm`) and external parameter conditional branches (`when`/`then`/`default`) with predicate syntax.
-- `design/sampling.md`: `Sampler` interface, state transitions, and unbiased batch distribution matching algorithms.
+- `pyproject.toml`: Package configuration, Python 3.12 constraint, runtime (`PyYAML`) and dev (`pytest`) dependencies, and `pytest` settings.
+- `src/stochstruct/__init__.py`: Top-level public exports (`Schema`, `Struct`, `DistributionSpec`, `Distribution`, `Sampler`).
+- `src/stochstruct/_common.py`, `algorithms.py`, `schema.py`, `struct.py`, `predicate.py`, `distribution.py`, `sampler.py`: Core implementation modules.
+- `design/Overview.md`, `design/schema.md`, `design/distribution.md`, `design/sampling.md`: Governing design specifications for the pipeline, schema domains, distribution primitives/branches, and sampling algorithms.
+- `development/Overview.md`, `development/schema.md`, `development/struct.md`, `development/predicate.md`, `development/algorithms.md`, `development/distribution.md`, `development/sampler.md`: Implementation design and module contract documentation.
+- `tests/src/`: Per-module unit test suites (`test_common.py`, `test_algorithms.py`, `test_schema.py`, `test_struct.py`, `test_predicate.py`, `test_distribution.py`, `test_sampler.py`, `test_init.py`).
+- `tests/topics/`: Cross-module topic test suites (`yaml_pipeline_and_branching/`, `unbiased_batch_statistics/`, `seed_and_state_lifecycle/`).
+- `tests/acceptance/`: Independent acceptance test suites traced to `design/` (`overview_and_struct/`, `schema_domains/`, `distribution_and_predicates/`, `sampling_and_unbiasedness/`).
 
 ### Build and Verification Entry Points
 > List relevant commands, such as those for building, testing, analysis, running, and packaging, along with their prerequisites and output locations.
 
-- Run tests: `uv run pytest`
+- Sync environment: `uv sync`
+- Run full test suite: `uv run pytest`
+- Run unit and topic tests: `uv run pytest tests/src tests/topics`
+- Run acceptance tests: `uv run pytest tests/acceptance`
 
 ### Development Progress
 > Record progress within the current phase, including completed work, work in progress, the current focus, and next steps.
 
-- Completed: Design specifications in `design/` (`Overview.md`, `schema.md`, `distribution.md`, `sampling.md`) and project initialization (`AGENTS.md`, `.gitignore`).
-- Current focus: Transitioning from design to implementation.
-- Next steps: Scaffold the `pyproject.toml` and `src/stochstruct/` package structure, then implement and verify the core modules (`Schema`, `Struct`, `DistributionSpec`, `Distribution`, `Sampler`).
+- Completed: Design specifications in `design/`, implementation documentation in `development/`, Python 3.12 package scaffolding, full implementation of all core modules in `src/stochstruct/`, developer unit and topic tests (`tests/src/`, `tests/topics/`, 398 tests), independent acceptance tests (`tests/acceptance/`, 133 tests), and fixes for large-integer `float` bounds and unbounded `truncnorm` float64 overflow; all 531 tests pass (`uv run pytest`).
+- Current focus: Core implementation and acceptance verification are complete.
+- Next steps: Optional `Simplifier` review, end-user documentation (`README.md` / `docs/`), or archiving phase documents as instructed by the user.

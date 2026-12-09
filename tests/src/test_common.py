@@ -8,28 +8,20 @@ import pytest
 import yaml
 
 from stochstruct._common import (
-    is_finite_float,
-    is_finite_real,
     is_strict_bool,
     is_strict_int,
     is_strict_str,
     is_valid_identifier,
     load_yaml_dict,
+    parse_optional_int_bounds,
     split_path,
+    validate_exact_keys,
+    validate_finite_float,
+    validate_finite_real,
     validate_identifier,
+    validate_str_dict,
 )
-
-
-class _IntSubclass(int):
-    pass
-
-
-class _FloatSubclass(float):
-    pass
-
-
-class _StrSubclass(str):
-    pass
+from conftest import DictSub, FloatSub, IntSub, StrSub
 
 
 class TestIdentifiers:
@@ -80,7 +72,7 @@ class TestIdentifiers:
             True,
             1.5,
             ["a"],
-            _StrSubclass("valid_name"),
+            StrSub("valid_name"),
         ],
     )
     def test_non_strict_str_identifiers(self, value: object) -> None:
@@ -131,7 +123,7 @@ class TestSplitPath:
             42,
             ("a", "b"),
             ["a", "b"],
-            _StrSubclass("a.b"),
+            StrSub("a.b"),
         ],
     )
     def test_non_strict_str_paths(self, value: object) -> None:
@@ -139,61 +131,83 @@ class TestSplitPath:
             split_path(value, context="leaf path")
 
 
-class TestScalarTypeGuards:
+class TestScalarAndMappingValidators:
     def test_is_strict_bool(self) -> None:
         assert is_strict_bool(True) is True
         assert is_strict_bool(False) is True
-        for val in [0, 1, 0.0, 1.0, "True", None, _IntSubclass(1)]:
+        for val in [0, 1, 0.0, 1.0, "True", None, IntSub(1)]:
             assert is_strict_bool(val) is False
 
     def test_is_strict_int(self) -> None:
         assert is_strict_int(0) is True
         assert is_strict_int(-42) is True
         assert is_strict_int(10**30) is True
-        for val in [True, False, 1.0, -0.0, "1", None, _IntSubclass(5)]:
+        for val in [True, False, 1.0, -0.0, "1", None, IntSub(5)]:
             assert is_strict_int(val) is False
 
     def test_is_strict_str(self) -> None:
         assert is_strict_str("") is True
         assert is_strict_str("hello") is True
-        for val in [b"hello", None, 123, True, _StrSubclass("hello")]:
+        for val in [b"hello", None, 123, True, StrSub("hello")]:
             assert is_strict_str(val) is False
 
-    def test_is_finite_float(self) -> None:
-        assert is_finite_float(0.0) is True
-        assert is_finite_float(-0.0) is True
-        assert is_finite_float(3.14) is True
-        assert is_finite_float(-1e100) is True
-        for val in [
-            float("nan"),
-            float("inf"),
-            float("-inf"),
-            0,
-            1,
-            True,
-            False,
-            "1.0",
-            None,
-            _FloatSubclass(1.5),
-            _IntSubclass(1),
-        ]:
-            assert is_finite_float(val) is False
+    def test_validate_finite_float(self) -> None:
+        for val in [0.0, -0.0, 3.14, -1e100]:
+            out = validate_finite_float(val)
+            assert type(out) is float and out == val
+        for bad_type in [0, 1, True, False, "1.0", None, FloatSub(1.5), IntSub(1)]:
+            with pytest.raises(TypeError):
+                validate_finite_float(bad_type)
+        for non_finite in [float("nan"), float("inf"), float("-inf")]:
+            with pytest.raises(ValueError):
+                validate_finite_float(non_finite)
 
-    def test_is_finite_real(self) -> None:
-        for val in [0, -7, 10**20, 0.0, -0.0, 2.5, -1e-9]:
-            assert is_finite_real(val) is True
-        for val in [
-            True,
-            False,
-            float("nan"),
-            float("inf"),
-            float("-inf"),
-            "1",
-            None,
-            _IntSubclass(3),
-            _FloatSubclass(3.0),
-        ]:
-            assert is_finite_real(val) is False
+    def test_validate_finite_real_preserves_exact_type_and_catches_overflow(
+        self,
+    ) -> None:
+        exact_int = 2**53 + 1
+        assert validate_finite_real(exact_int) == exact_int
+        assert type(validate_finite_real(exact_int)) is int
+        assert validate_finite_real(-2.5) == -2.5
+        assert type(validate_finite_real(-2.5)) is float
+
+        for bad_type in [True, False, "1", None, IntSub(3), FloatSub(3.0)]:
+            with pytest.raises(TypeError):
+                validate_finite_real(bad_type)
+        for bad_val in [float("nan"), float("inf"), float("-inf"), 10**400, -(10**400)]:
+            with pytest.raises(ValueError):
+                validate_finite_real(bad_val)
+
+    def test_parse_optional_int_bounds(self) -> None:
+        assert parse_optional_int_bounds({}, "ctx") == (None, None)
+        assert parse_optional_int_bounds({"min": -3}, "ctx") == (-3, None)
+        assert parse_optional_int_bounds({"max": 5}, "ctx") == (None, 5)
+        assert parse_optional_int_bounds({"min": 4, "max": 4}, "ctx") == (4, 4)
+
+        for bad in (True, 1.0, "1", IntSub(1)):
+            with pytest.raises(TypeError):
+                parse_optional_int_bounds({"min": bad}, "ctx")
+            with pytest.raises(TypeError):
+                parse_optional_int_bounds({"max": bad}, "ctx")
+        with pytest.raises(ValueError):
+            parse_optional_int_bounds({"min": 5, "max": 4}, "ctx")
+
+    def test_validate_str_dict_and_exact_keys(self) -> None:
+        d = {"a": 1, "b": 2}
+        assert validate_str_dict(d, "mapping") is d
+        validate_exact_keys(d.keys(), {"a", "b"}, "keys")
+
+        for bad_map in (None, [], "a", DictSub(a=1)):
+            with pytest.raises(TypeError):
+                validate_str_dict(bad_map, "mapping")
+        for bad_key in (1, None, StrSub("a")):
+            with pytest.raises(TypeError):
+                validate_str_dict({bad_key: 1}, "mapping")
+
+        with pytest.raises(ValueError, match="missing keys"):
+            validate_exact_keys({"a"}, {"a", "b"}, "keys")
+        with pytest.raises(ValueError, match="unexpected keys"):
+            validate_exact_keys({"a", "b", "c"}, {"a", "b"}, "keys")
 
 
 class TestLoadYamlDict:

@@ -20,20 +20,12 @@ from stochstruct.schema import (
 )
 
 
-class _IntSub(int):
-    pass
-
-
-class _FloatSub(float):
-    pass
-
-
-class _StrSub(str):
-    pass
-
-
-class _DictSub(dict):
-    pass
+from conftest import (
+    DictSub as _DictSub,
+    FloatSub as _FloatSub,
+    IntSub as _IntSub,
+    StrSub as _StrSub,
+)
 
 
 def _sample_schema_dict() -> dict:
@@ -55,9 +47,9 @@ def _sample_schema_dict() -> dict:
 class TestSchemaParsingAndStructure:
     def test_valid_nested_schema_and_dfs_leaves(self) -> None:
         schema = Schema(_sample_schema_dict())
-        assert isinstance(schema.root, GroupNode)
-        assert isinstance(schema.root.children, MappingProxyType)
-        assert schema.leaf_count == 7
+        assert isinstance(schema._root, GroupNode)
+        assert isinstance(schema._root.children, MappingProxyType)
+        assert schema._leaf_count == 7
 
         expected_paths = [
             "object_count",
@@ -68,29 +60,29 @@ class TestSchemaParsingAndStructure:
             "geometry.radius",
             "geometry.offset_x",
         ]
-        assert [p for p, _ in schema.leaves] == expected_paths
-        assert isinstance(schema.get_leaf("object_count"), IntLeaf)
-        assert schema.get_leaf("object_count") == IntLeaf(min_bound=1, max_bound=12)
-        assert schema.get_leaf("appearance.palette") == EnumLeaf(
+        assert list(schema._leaf_map) == expected_paths
+        assert isinstance(schema._get_leaf("object_count"), IntLeaf)
+        assert schema._get_leaf("object_count") == IntLeaf(min_bound=1, max_bound=12)
+        assert schema._get_leaf("appearance.palette") == EnumLeaf(
             elem_type=str,
             values=("warm", "cool", "neutral"),
             value_set=frozenset({"warm", "cool", "neutral"}),
         )
-        assert schema.get_leaf("appearance.priority") == EnumLeaf(
+        assert schema._get_leaf("appearance.priority") == EnumLeaf(
             elem_type=int,
             values=(1, 2, 3),
             value_set=frozenset({1, 2, 3}),
         )
-        assert schema.get_leaf("appearance.scale_factor") == EnumLeaf(
+        assert schema._get_leaf("appearance.scale_factor") == EnumLeaf(
             elem_type=float,
             values=(0.25, 0.5, 1.0, 2.0),
             value_set=frozenset({0.25, 0.5, 1.0, 2.0}),
         )
-        assert schema.get_leaf("appearance.visible") == BoolLeaf()
-        assert schema.get_leaf("geometry.radius") == FloatLeaf(
+        assert schema._get_leaf("appearance.visible") == BoolLeaf()
+        assert schema._get_leaf("geometry.radius") == FloatLeaf(
             min_bound=0.5, max_bound=50.0
         )
-        assert schema.get_leaf("geometry.offset_x") == FloatLeaf(
+        assert schema._get_leaf("geometry.offset_x") == FloatLeaf(
             min_bound=None, max_bound=None
         )
         assert "leaf_count=7" in repr(schema)
@@ -99,10 +91,10 @@ class TestSchemaParsingAndStructure:
         raw = {"flag": {"type": "bool"}, "sub": {"n": {"type": "int"}}}
         schema = Schema(raw)
         with pytest.raises(TypeError):
-            schema.root.children["extra"] = BoolLeaf()  # type: ignore[index]
+            schema._root.children["extra"] = BoolLeaf()  # type: ignore[index]
         with pytest.raises(dataclasses.FrozenInstanceError):
-            schema.root.children = MappingProxyType({})  # type: ignore[misc]
-        leaf = schema.get_leaf("sub.n")
+            schema._root.children = MappingProxyType({})  # type: ignore[misc]
+        leaf = schema._get_leaf("sub.n")
         with pytest.raises(dataclasses.FrozenInstanceError):
             leaf.min_bound = 0  # type: ignore[misc]
 
@@ -128,9 +120,9 @@ class TestSchemaParsingAndStructure:
             encoding="utf-8",
         )
         schema = Schema.from_yaml(yaml_file)
-        assert schema.leaf_count == 2
-        assert schema.get_leaf("object_count") == IntLeaf(1, 12)
-        assert schema.get_leaf("geometry.radius") == FloatLeaf(0.0, 10.5)
+        assert schema._leaf_count == 2
+        assert schema._get_leaf("object_count") == IntLeaf(1, 12)
+        assert schema._get_leaf("geometry.radius") == FloatLeaf(0.0, 10.5)
 
     def test_from_yaml_non_dict_raises_type_error(self, tmp_path: Path) -> None:
         yaml_file = tmp_path / "bad.yaml"
@@ -140,7 +132,7 @@ class TestSchemaParsingAndStructure:
 
     def test_float_int_bounds_preserve_exact_int(self) -> None:
         schema = Schema({"x": {"type": "float", "min": -5, "max": 10}})
-        leaf = schema.get_leaf("x")
+        leaf = schema._get_leaf("x")
         assert isinstance(leaf, FloatLeaf)
         assert type(leaf.min_bound) is int and leaf.min_bound == -5
         assert type(leaf.max_bound) is int and leaf.max_bound == 10
@@ -150,7 +142,7 @@ class TestSchemaParsingAndStructure:
             Schema({"x": {"type": "float", "min": 2**53 + 1, "max": 2**53}})
 
         schema = Schema({"x": {"type": "float", "min": 2**53 + 1, "max": 2**53 + 4}})
-        leaf = schema.get_leaf("x")
+        leaf = schema._get_leaf("x")
         assert isinstance(leaf, FloatLeaf)
         assert leaf.validate_value(float(2**53 + 2)) == float(2**53 + 2)
         with pytest.raises(ValueError):
@@ -164,8 +156,8 @@ class TestSchemaParsingAndStructure:
                 "f": {"type": "float", "min": 2.5, "max": 2.5},
             }
         )
-        assert schema.get_leaf("i") == IntLeaf(3, 3)
-        assert schema.get_leaf("f") == FloatLeaf(2.5, 2.5)
+        assert schema._get_leaf("i") == IntLeaf(3, 3)
+        assert schema._get_leaf("f") == FloatLeaf(2.5, 2.5)
 
 
 class TestSchemaParsingErrors:
@@ -364,35 +356,38 @@ class TestSchemaLookupAndChildSchema:
     def test_get_leaf_errors(self) -> None:
         schema = Schema(_sample_schema_dict())
         with pytest.raises(TypeError):
-            schema.get_leaf(123)  # type: ignore[arg-type]
+            schema._get_leaf(123)  # type: ignore[arg-type]
         for bad_path in ("", ".object_count", "geometry.", "a..b", "type", "geometry.type"):
             with pytest.raises(ValueError):
-                schema.get_leaf(bad_path)
+                schema._get_leaf(bad_path)
         with pytest.raises(ValueError):
-            schema.get_leaf("missing")
+            schema._get_leaf("missing")
         with pytest.raises(ValueError):
-            schema.get_leaf("geometry")
+            schema._get_leaf("geometry")
 
-    def test_child_schema_cached_and_errors(self) -> None:
+    def test_child_schema_lazy_cached_and_errors(self) -> None:
         schema = Schema(
             {
                 "leaf": {"type": "bool"},
                 "outer": {"inner": {"x": {"type": "int"}}},
             }
         )
-        outer1 = schema.child_schema("outer")
-        outer2 = schema.child_schema("outer")
+        assert schema._child_schemas == {}
+        outer1 = schema._child_schema("outer")
+        assert set(schema._child_schemas.keys()) == {"outer"}
+        outer2 = schema._child_schema("outer")
         assert outer1 is outer2
         assert outer1 == Schema({"inner": {"x": {"type": "int"}}})
+        assert outer1._child_schemas == {}
 
-        inner = outer1.child_schema("inner")
+        inner = outer1._child_schema("inner")
         assert inner == Schema({"x": {"type": "int"}})
-        assert inner.get_leaf("x") == IntLeaf()
+        assert inner._get_leaf("x") == IntLeaf()
 
         with pytest.raises(ValueError):
-            schema.child_schema("leaf")
+            schema._child_schema("leaf")
         with pytest.raises(KeyError):
-            schema.child_schema("nonexistent")
+            schema._child_schema("nonexistent")
 
 
 class TestSchemaEquality:
@@ -441,11 +436,11 @@ class TestMergeParamSchemas:
         env = Schema({"temp": {"type": "float", "min": -10.0, "max": 50.0}})
         merged = merge_param_schemas({"context": ctx, "env": env})
 
-        assert merged.leaf_count == 2
-        assert merged.get_leaf("context.size.tier") == ctx.get_leaf("size.tier")
-        assert merged.get_leaf("env.temp") == env.get_leaf("temp")
-        assert merged.child_schema("context") == ctx
-        assert merged.child_schema("env") == env
+        assert merged._leaf_count == 2
+        assert merged._get_leaf("context.size.tier") == ctx._get_leaf("size.tier")
+        assert merged._get_leaf("env.temp") == env._get_leaf("temp")
+        assert merged._child_schema("context") == ctx
+        assert merged._child_schema("env") == env
 
     def test_merge_param_schemas_errors(self) -> None:
         s = Schema({"a": {"type": "bool"}})

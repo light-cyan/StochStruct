@@ -11,20 +11,12 @@ from stochstruct.schema import Schema
 from stochstruct.struct import Struct
 
 
-class _IntSub(int):
-    pass
-
-
-class _FloatSub(float):
-    pass
-
-
-class _StrSub(str):
-    pass
-
-
-class _DictSub(dict):
-    pass
+from conftest import (
+    DictSub as _DictSub,
+    FloatSub as _FloatSub,
+    IntSub as _IntSub,
+    StrSub as _StrSub,
+)
 
 
 def _make_nested_schema() -> Schema:
@@ -84,7 +76,7 @@ class TestStructConstructionAndAccess:
 
         appearance = s["appearance"]
         assert isinstance(appearance, Struct)
-        assert appearance.schema is schema.child_schema("appearance")
+        assert appearance.schema is schema._child_schema("appearance")
         assert appearance["palette"] == "\u4e2d\u6587"
         assert appearance["priority"] == 2
         assert appearance["scale_factor"] == 1.0
@@ -92,13 +84,13 @@ class TestStructConstructionAndAccess:
 
         geometry = s["geometry"]
         assert isinstance(geometry, Struct)
-        assert geometry.schema is schema.child_schema("geometry")
+        assert geometry.schema is schema._child_schema("geometry")
         assert geometry["radius"] == 12.5
         assert geometry["offset_x"] == -3.25
 
         bounds = geometry["bounds"]
         assert isinstance(bounds, Struct)
-        assert bounds.schema is schema.child_schema("geometry").child_schema("bounds")
+        assert bounds.schema is schema._child_schema("geometry")._child_schema("bounds")
         assert bounds["depth"] == -10
         assert bounds["active"] is False
 
@@ -363,7 +355,7 @@ class TestStructErrors:
 class TestStructFromColumns:
     def test_from_columns_zero_samples(self) -> None:
         schema = _make_nested_schema()
-        empty_cols = [[] for _ in range(schema.leaf_count)]
+        empty_cols = [[] for _ in range(schema._leaf_count)]
         assert Struct._from_columns(schema, empty_cols, 0) == []
         assert Struct._from_columns(schema, [], 0) == []
 
@@ -437,7 +429,7 @@ class TestStructFromColumns:
             col_depth,
             col_active,
         )
-        assert len(columns) == schema.leaf_count
+        assert len(columns) == schema._leaf_count
 
         assembled = Struct._from_columns(schema, columns, n)
         assert len(assembled) == n
@@ -446,11 +438,11 @@ class TestStructFromColumns:
             reference = Struct(schema, expected_dicts[idx])
             assert isinstance(item, Struct)
             assert item.schema is schema
-            assert item["appearance"].schema is schema.child_schema("appearance")
-            assert item["geometry"].schema is schema.child_schema("geometry")
+            assert item["appearance"].schema is schema._child_schema("appearance")
+            assert item["geometry"].schema is schema._child_schema("geometry")
             assert (
                 item["geometry"]["bounds"].schema
-                is schema.child_schema("geometry").child_schema("bounds")
+                is schema._child_schema("geometry")._child_schema("bounds")
             )
             assert item.to_dict() == reference.to_dict()
             assert list(item.to_dict().keys()) == list(reference.to_dict().keys())

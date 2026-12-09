@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from stochstruct._common import split_path
+from stochstruct._common import split_path, validate_str_dict
 from stochstruct.schema import FloatLeaf, IntLeaf, Schema
 from stochstruct.struct import Struct
 
@@ -89,17 +89,13 @@ def compile_predicate(raw: object, param_schema: Schema | None) -> Predicate:
         raise TypeError(
             f"param_schema must be Schema or None, got {type(param_schema).__name__}"
         )
-    if type(raw) is not dict:
-        raise TypeError(f"Predicate must be dict, got {type(raw).__name__}")
-    for k in raw:
-        if type(k) is not str:
-            raise TypeError(f"Predicate keys must be str, got {type(k).__name__}")
-    if len(raw) != 1:
+    raw_dict = validate_str_dict(raw, "Predicate")
+    if len(raw_dict) != 1:
         raise ValueError(
-            f"Predicate must be a single-key dict, got {len(raw)} keys"
+            f"Predicate must be a single-key dict, got {len(raw_dict)} keys"
         )
 
-    key, operand = next(iter(raw.items()))
+    key, operand = next(iter(raw_dict.items()))
 
     if key == "all" or key == "any":
         if type(operand) is not list:
@@ -121,20 +117,16 @@ def compile_predicate(raw: object, param_schema: Schema | None) -> Predicate:
         raise ValueError(
             f"Predicate leaf path must be '<param_name>.<leaf_path>', got {key!r}"
         )
-    leaf_node = param_schema.get_leaf(key)
+    leaf_node = param_schema._get_leaf(key)
     param_name = segments[0]
     subpath = segments[1:]
 
-    if type(operand) is dict:
+    if isinstance(operand, dict):
+        validate_str_dict(operand, f"Range condition on {key!r}")
         if not isinstance(leaf_node, (IntLeaf, FloatLeaf)):
             raise ValueError(
                 f"Range condition on {key!r} is only supported for int and float leaves"
             )
-        for k in operand:
-            if type(k) is not str:
-                raise TypeError(
-                    f"Range condition keys on {key!r} must be str, got {type(k).__name__}"
-                )
         if len(operand) == 0:
             raise ValueError(f"Range condition on {key!r} must be non-empty")
         extra_keys = set(operand.keys()) - {"min", "max"}

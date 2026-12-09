@@ -5,7 +5,11 @@ from __future__ import annotations
 import random
 from typing import Any
 
-from stochstruct._common import is_strict_int
+from stochstruct._common import (
+    is_strict_int,
+    validate_exact_keys,
+    validate_str_dict,
+)
 from stochstruct.algorithms import (
     sample_constant,
     sample_truncnorm_float,
@@ -16,7 +20,8 @@ from stochstruct.algorithms import (
 from stochstruct.distribution import (
     ConstantSpec,
     Distribution,
-    TruncNormSpec,
+    FloatTruncNormSpec,
+    IntTruncNormSpec,
     WeightsSpec,
 )
 from stochstruct.struct import Struct
@@ -51,35 +56,20 @@ class Sampler:
 
     def set_params(self, params: dict[str, Struct]) -> None:
         """Validate and atomically bind external parameter Struct instances."""
-        if type(params) is not dict:
-            raise TypeError(
-                f"params must be dict, got {type(params).__name__}"
-            )
+        validate_str_dict(params, "params")
         for key, value in params.items():
-            if type(key) is not str:
-                raise TypeError(
-                    f"params keys must be str, got {type(key).__name__}"
-                )
             if not isinstance(value, Struct):
                 raise TypeError(
                     f"params[{key!r}] must be a Struct instance, "
                     f"got {type(value).__name__}"
                 )
 
-        expected_schemas = self._distribution.param_schemas
-        expected_keys = expected_schemas.keys()
-        actual_keys = params.keys()
-        if actual_keys != expected_keys:
-            missing = sorted(expected_keys - actual_keys)
-            extra = sorted(actual_keys - expected_keys)
-            parts: list[str] = []
-            if missing:
-                parts.append(f"missing keys {missing!r}")
-            if extra:
-                parts.append(f"unexpected keys {extra!r}")
-            raise ValueError(
-                f"params keys do not match param_schemas: {', '.join(parts)}"
-            )
+        expected_schemas = self._distribution._param_schemas
+        validate_exact_keys(
+            params.keys(),
+            expected_schemas.keys(),
+            "params keys do not match param_schemas",
+        )
 
         for key, expected_schema in expected_schemas.items():
             if params[key].schema != expected_schema:
@@ -97,12 +87,12 @@ class Sampler:
             raise ValueError(f"n must be >= 0, got {n}")
         if n == 0:
             return []
-        if self._distribution.param_schemas and self._params is None:
+        if self._distribution._param_schemas and self._params is None:
             raise RuntimeError(
                 "External parameters must be bound via set_params before sampling"
             )
 
-        leaf_specs = self._distribution.resolve_leaves(self._params)
+        leaf_specs = self._distribution._resolve_leaves(self._params)
 
         columns: list[list[Any]] = []
         for spec in leaf_specs:
@@ -110,39 +100,28 @@ class Sampler:
                 col: list[Any] = sample_constant(spec.value, n)
             elif isinstance(spec, WeightsSpec):
                 col = sample_weights(spec.candidates, spec.probs, n, self._rng)
-            elif isinstance(spec, TruncNormSpec):
-                if spec.is_int:
-                    min_i = (
-                        spec.min_bound
-                        if spec.min_bound is None
-                        else int(spec.min_bound)
-                    )
-                    max_i = (
-                        spec.max_bound
-                        if spec.max_bound is None
-                        else int(spec.max_bound)
-                    )
-                    col = sample_truncnorm_int(
-                        spec.mean,
-                        spec.std,
-                        spec.cdf_a,
-                        spec.cdf_b,
-                        min_i,
-                        max_i,
-                        n,
-                        self._rng,
-                    )
-                else:
-                    col = sample_truncnorm_float(
-                        spec.mean,
-                        spec.std,
-                        spec.cdf_a,
-                        spec.cdf_b,
-                        spec.min_bound,
-                        spec.max_bound,
-                        n,
-                        self._rng,
-                    )
+            elif isinstance(spec, IntTruncNormSpec):
+                col = sample_truncnorm_int(
+                    spec.mean,
+                    spec.std,
+                    spec.cdf_a,
+                    spec.cdf_b,
+                    spec.min_bound,
+                    spec.max_bound,
+                    n,
+                    self._rng,
+                )
+            elif isinstance(spec, FloatTruncNormSpec):
+                col = sample_truncnorm_float(
+                    spec.mean,
+                    spec.std,
+                    spec.cdf_a,
+                    spec.cdf_b,
+                    spec.min_bound,
+                    spec.max_bound,
+                    n,
+                    self._rng,
+                )
             else:
                 raise TypeError(
                     f"Unsupported compiled leaf spec: {type(spec).__name__}"
@@ -152,4 +131,4 @@ class Sampler:
         for col in columns:
             shuffle_sequence(col, self._rng)
 
-        return Struct._from_columns(self._distribution.schema, columns, n)
+        return Struct._from_columns(self._distribution._schema, columns, n)

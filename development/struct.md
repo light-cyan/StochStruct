@@ -9,6 +9,6 @@
 
 
 ## 内部结构与实现方法
-- **只读存储与引用隔离**：构造时递归校验 `data` 与 `Schema` 的 `GroupNode` 拓扑，叶子节点调用 `LeafNode.validate_value` 校验后存入内部私有字典，内部分组节点以 `schema` 提供的子 `Schema` 即时封装为子 `Struct` 存入内部字典，隔离外部传入的可变 `dict`。
+- **只读存储与引用隔离**：构造时基于 `_common.py` 校验字符串键 `dict` 与键集合匹配并递归遍历 `Schema._root`，叶子节点调用 `LeafNode.validate_value` 校验后存入内部私有字典，内部分组节点以 `Schema._child_schema` 获取子 `Schema` 即时封装为子 `Struct` 存入内部字典，隔离外部传入的可变 `dict`。
 - **字典导出**：`to_dict()` 递归遍历内部字段字典，对子 `Struct` 递归调用 `to_dict()`、对叶子返回标量值，每次导出均生成全新的原生嵌套 `dict`。
-- **批量列转行组装**：内部批量构造接口读取 `Schema` 的 `GroupNode` 树骨架与预计算叶子索引，为每个样本下标 `t in range(n)` 按拓扑自底向上封装子 `Struct` 与根 `Struct`，直接写入内部字段字典。
+- **批量列转行组装**：内部类方法 `_from_columns` 按深度优先遍历 `Schema._root` 构建列绑定计划，将各叶子槽位依次绑定至 `0 .. d-1` 列序列，再为每个样本下标 `t in range(n)` 自底向上封装子 `Struct` 与根 `Struct` 并直接写入内部字段字典。

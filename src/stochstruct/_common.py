@@ -1,7 +1,8 @@
-"""Shared identifier, scalar type guard, and YAML loading utilities."""
+"""Shared identifier, scalar/mapping validation, and YAML loading utilities."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Set
 import math
 import os
 import re
@@ -63,14 +64,84 @@ def is_strict_str(value: object) -> TypeGuard[str]:
     return type(value) is str
 
 
-def is_finite_float(value: object) -> TypeGuard[float]:
-    """Return True iff value has exact type float and is finite."""
-    return type(value) is float and math.isfinite(value)
+def validate_finite_float(value: object, context: str = "float value") -> float:
+    """Validate that value is a strict finite float."""
+    if type(value) is not float:
+        raise TypeError(f"{context} must be float, got {type(value).__name__}")
+    if not math.isfinite(value):
+        raise ValueError(f"{context} must be finite, got {value!r}")
+    return value
 
 
-def is_finite_real(value: object) -> TypeGuard[int | float]:
-    """Return True iff value is a strict int or a finite strict float."""
-    return type(value) is int or (type(value) is float and math.isfinite(value))
+def validate_finite_real(value: object, context: str = "number") -> int | float:
+    """Validate a strict int or finite strict float, preserving exact value."""
+    if type(value) not in (int, float):
+        raise TypeError(
+            f"{context} must be int or float, got {type(value).__name__}"
+        )
+    try:
+        as_float = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{context} overflows float: {value!r}") from exc
+    if not math.isfinite(as_float):
+        raise ValueError(f"{context} must be finite, got {value!r}")
+    return value
+
+
+def parse_optional_int_bounds(
+    mapping: Mapping[str, Any], context: str
+) -> tuple[int | None, int | None]:
+    """Parse optional strict int 'min' and 'max' keys and verify min <= max."""
+    min_bound: int | None = None
+    if "min" in mapping:
+        raw_min = mapping["min"]
+        if not is_strict_int(raw_min):
+            raise TypeError(
+                f"{context} 'min' must be int, got {type(raw_min).__name__}"
+            )
+        min_bound = raw_min
+
+    max_bound: int | None = None
+    if "max" in mapping:
+        raw_max = mapping["max"]
+        if not is_strict_int(raw_max):
+            raise TypeError(
+                f"{context} 'max' must be int, got {type(raw_max).__name__}"
+            )
+        max_bound = raw_max
+
+    if min_bound is not None and max_bound is not None and min_bound > max_bound:
+        raise ValueError(
+            f"{context} has min ({min_bound}) > max ({max_bound})"
+        )
+    return min_bound, max_bound
+
+
+def validate_str_dict(mapping: object, context: str = "mapping") -> dict[str, Any]:
+    """Validate that mapping is a strict dict whose keys are all strict str."""
+    if type(mapping) is not dict:
+        raise TypeError(f"{context} must be dict, got {type(mapping).__name__}")
+    for key in mapping:
+        if type(key) is not str:
+            raise TypeError(
+                f"{context} keys must be str, got {type(key).__name__}"
+            )
+    return mapping
+
+
+def validate_exact_keys(
+    actual: Set[str], expected: Set[str], context: str
+) -> None:
+    """Validate that actual and expected key sets match, reporting missing/extra keys."""
+    if actual != expected:
+        missing = sorted(expected - actual)
+        extra = sorted(actual - expected)
+        parts: list[str] = []
+        if missing:
+            parts.append(f"missing keys {missing!r}")
+        if extra:
+            parts.append(f"unexpected keys {extra!r}")
+        raise ValueError(f"{context}: {', '.join(parts)}")
 
 
 def load_yaml_dict(filename: str | os.PathLike[str]) -> dict[str, Any]:

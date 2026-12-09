@@ -5,7 +5,7 @@
 包源码位于 `src/stochstruct/`，各模块呈自底向上的单向有向无环依赖（DAG）：
 
 - `__init__.py`：统一导出公开接口 `Schema`、`Struct`、`DistributionSpec`、`Distribution`、`Sampler`。
-- `_common.py`：提供标识符与路径解析、严格标量类型判别及 YAML 安全加载工具。
+- `_common.py`：提供标识符与路径解析、严格标量与数值校验、字符串键字典与键集合匹配校验及 YAML 安全加载工具。
 - `schema.py`：依赖 `_common`，负责编译只读模式树、叶子值域描述、路径寻址、结构等价比较及外部参数树合并。
 - `struct.py`：依赖 `_common` 与 `schema`，负责只读结构化数据实体、子 `Struct` 层级访问与批量组装接口。
 - `predicate.py`：依赖 `_common`、`schema` 与 `struct`，独立负责外部参数谓词的静态编译与短路求值。
@@ -18,11 +18,11 @@
 - **外部参数树复用 `Schema`**：将非空 `param_schemas` 按参数名合成为一棵统一的 `Schema`，使谓词路径寻址直接复用 `Schema` 的标准路径解析。
 - **叶子值域规则三处复用**：`schema.py` 中的叶子节点封装单值校验与边界元数据，供 `Struct` 实例校验、`predicate` 叶子条件校验以及 `distribution` 采样原语校验共同调用。
 - **树骨架与叶子顺序复用**：`Schema` 在编译期确定树拓扑与 `0 .. d-1` 的固定叶子顺序，贯穿 `Distribution` 同构编译、`Sampler` 分支路由收集生效原语及采样结果列转行组装 `Struct`。
-- **底层工具收口复用**：三个类的 `from_yaml` 共用 `_common.py` 的 YAML 顶层映射读取，全局标量与数值检查共用严格类型判别函数；`distribution.py` 与 `algorithms.py` 共用同一标准正态 CDF 实现。
+- **底层工具收口复用**：三个类的 `from_yaml` 共用 `_common.py` 的 YAML 顶层映射读取，全局标量、数值边界、字符串键映射及键集合比对共用 `_common.py` 校验函数；`distribution.py` 与 `algorithms.py` 共用同一标准正态数值实现。
 
 
 ## 公共基础与内置异常约定
-`_common.py` 提供三类底层能力：① 合法标识符与 `.` 路径切分校验；② 区分 `bool` 与 `int` 的严格标量判别（`is_strict_bool`、`is_strict_int`、`is_finite_float`、`is_finite_real`）；③ 基于 `yaml.safe_load` 读取文件并校验顶层为 `dict` 的通用加载器。
+`_common.py` 提供四类底层能力：① 合法标识符与 `.` 路径切分校验；② 严格标量判别与有限数值/整型区间边界校验（`is_strict_bool`、`is_strict_int`、`is_strict_str`、`validate_finite_float`、`validate_finite_real`、`parse_optional_int_bounds`）；③ 严格字符串键 `dict` 与精确键集合匹配校验（`validate_str_dict`、`validate_exact_keys`）；④ 基于 `yaml.safe_load` 读取文件并校验顶层为 `dict` 的通用加载器。
 
 全包统一使用 Python 内置异常按语义表达错误：
 

@@ -13,16 +13,7 @@ from stochstruct.schema import Schema
 from stochstruct.struct import Struct
 
 
-class IntSub(int):
-    """int subclass used to verify strict int checks."""
-
-
-class StrSub(str):
-    """str subclass used to verify strict str checks."""
-
-
-class DictSub(dict):
-    """dict subclass used to verify strict dict checks."""
+from conftest import DictSub, IntSub, StrSub
 
 
 def _make_simple_dist() -> tuple[Schema, Distribution]:

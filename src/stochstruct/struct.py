@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Sequence
+import os
 from typing import Any
 
-from stochstruct._common import load_yaml_dict
+from stochstruct._common import (
+    load_yaml_dict,
+    validate_exact_keys,
+    validate_str_dict,
+)
 from stochstruct.schema import GroupNode, Schema
 
 _PlanNode = tuple[Schema, tuple[tuple[str, bool, Any], ...]]
@@ -19,10 +23,10 @@ def _compile_column_plan(
 ) -> _PlanNode:
     """Build a depth-first assembly plan binding leaf slots to column sequences."""
     entries: list[tuple[str, bool, Any]] = []
-    for key, child_node in schema.root.children.items():
+    for key, child_node in schema._root.children.items():
         if isinstance(child_node, GroupNode):
             child_plan = _compile_column_plan(
-                schema.child_schema(key), columns, cursor
+                schema._child_schema(key), columns, cursor
             )
             entries.append((key, True, child_plan))
         else:
@@ -59,35 +63,18 @@ class Struct:
             raise TypeError(
                 f"schema must be a Schema instance, got {type(schema).__name__}"
             )
-        if type(data) is not dict:
-            raise TypeError(
-                f"Struct data must be dict, got {type(data).__name__}"
-            )
-        for key in data:
-            if type(key) is not str:
-                raise TypeError(
-                    f"Struct data keys must be str, got {type(key).__name__}"
-                )
-
-        expected_keys = schema.root.children.keys()
-        actual_keys = data.keys()
-        if actual_keys != expected_keys:
-            missing = sorted(expected_keys - actual_keys)
-            extra = sorted(actual_keys - expected_keys)
-            parts: list[str] = []
-            if missing:
-                parts.append(f"missing keys {missing!r}")
-            if extra:
-                parts.append(f"unexpected keys {extra!r}")
-            raise ValueError(
-                f"Struct keys do not match schema: {', '.join(parts)}"
-            )
+        validate_str_dict(data, "Struct data")
+        validate_exact_keys(
+            data.keys(),
+            schema._root.children.keys(),
+            "Struct keys do not match schema",
+        )
 
         fields: dict[str, Any] = {}
-        for key, child_node in schema.root.children.items():
+        for key, child_node in schema._root.children.items():
             raw_value = data[key]
             if isinstance(child_node, GroupNode):
-                fields[key] = Struct(schema.child_schema(key), raw_value)
+                fields[key] = Struct(schema._child_schema(key), raw_value)
             else:
                 fields[key] = child_node.validate_value(raw_value)
 
@@ -143,9 +130,9 @@ class Struct:
         """Assemble n Struct instances from d pre-validated leaf columns."""
         if n == 0:
             return []
-        if len(columns) != schema.leaf_count:
+        if len(columns) != schema._leaf_count:
             raise ValueError(
-                f"Expected {schema.leaf_count} columns, got {len(columns)}"
+                f"Expected {schema._leaf_count} columns, got {len(columns)}"
             )
         plan = _compile_column_plan(schema, columns, [0])
         return [_assemble_row(cls, plan, i) for i in range(n)]
