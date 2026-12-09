@@ -1,0 +1,19 @@
+# Private working files
+/draft*.md
+/TODO*.md
+
+# Temporary verification tests
+/tests/temporary/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+.pytest_cache/
+.coverage
+htmlcov/
