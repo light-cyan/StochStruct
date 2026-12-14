@@ -23,10 +23,10 @@ def _compile_column_plan(
 ) -> _PlanNode:
     """Build a depth-first assembly plan binding leaf slots to column sequences."""
     entries: list[tuple[str, bool, Any]] = []
-    for key, child_node in schema._root.children.items():
+    for key, child_node in schema._root.children.items():  # pyright: ignore[reportPrivateUsage]
         if isinstance(child_node, GroupNode):
             child_plan = _compile_column_plan(
-                schema._child_schema(key), columns, cursor
+                schema._child_schema(key), columns, cursor  # pyright: ignore[reportPrivateUsage]
             )
             entries.append((key, True, child_plan))
         else:
@@ -59,22 +59,19 @@ class Struct:
     _fields: dict[str, Any]
 
     def __init__(self, schema: Schema, data: dict[str, Any]) -> None:
-        if not isinstance(schema, Schema):
-            raise TypeError(
-                f"schema must be a Schema instance, got {type(schema).__name__}"
-            )
         validate_str_dict(data, "Struct data")
+        root_children = schema._root.children  # pyright: ignore[reportPrivateUsage]
         validate_exact_keys(
             data.keys(),
-            schema._root.children.keys(),
+            root_children.keys(),
             "Struct keys do not match schema",
         )
 
         fields: dict[str, Any] = {}
-        for key, child_node in schema._root.children.items():
+        for key, child_node in root_children.items():
             raw_value = data[key]
             if isinstance(child_node, GroupNode):
-                fields[key] = Struct(schema._child_schema(key), raw_value)
+                fields[key] = Struct(schema._child_schema(key), raw_value)  # pyright: ignore[reportPrivateUsage]
             else:
                 fields[key] = child_node.validate_value(raw_value)
 
@@ -86,10 +83,6 @@ class Struct:
         cls, schema: Schema, filename: str | os.PathLike[str]
     ) -> Struct:
         """Load and validate a Struct from a UTF-8 YAML file."""
-        if not isinstance(schema, Schema):
-            raise TypeError(
-                f"schema must be a Schema instance, got {type(schema).__name__}"
-            )
         data = load_yaml_dict(filename)
         return cls(schema, data)
 
@@ -100,8 +93,6 @@ class Struct:
 
     def __getitem__(self, key: str) -> Any:
         """Return the scalar value for a leaf field or child Struct for a group."""
-        if type(key) is not str:
-            raise KeyError(key)
         return self._fields[key]
 
     def __setattr__(self, name: str, value: Any) -> None:
@@ -130,9 +121,10 @@ class Struct:
         """Assemble n Struct instances from d pre-validated leaf columns."""
         if n == 0:
             return []
-        if len(columns) != schema._leaf_count:
+        leaf_count = schema._leaf_count  # pyright: ignore[reportPrivateUsage]
+        if len(columns) != leaf_count:
             raise ValueError(
-                f"Expected {schema._leaf_count} columns, got {len(columns)}"
+                f"Expected {leaf_count} columns, got {len(columns)}"
             )
         plan = _compile_column_plan(schema, columns, [0])
         return [_assemble_row(cls, plan, i) for i in range(n)]

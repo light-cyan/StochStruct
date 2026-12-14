@@ -680,21 +680,6 @@ class TestPrimitivesCompilation:
 
 
 class TestConstructorAndParamSchemasValidation:
-    def test_invalid_constructor_argument_types(self) -> None:
-        schema = Schema({"a": {"type": "bool"}})
-        spec = DistributionSpec({"a": True})
-
-        with pytest.raises(TypeError):
-            Distribution({"a": {"type": "bool"}}, spec)  # type: ignore[arg-type]
-        with pytest.raises(TypeError):
-            Distribution(schema, {"a": True})  # type: ignore[arg-type]
-        with pytest.raises(TypeError):
-            Distribution(schema, spec, param_schemas=[])  # type: ignore[arg-type]
-        with pytest.raises(TypeError):
-            Distribution(
-                schema, spec, param_schemas=_DictSub({"p": schema})
-            )
-
     def test_empty_and_none_param_schemas(self) -> None:
         schema = Schema({"a": {"type": "bool"}})
         spec = DistributionSpec({"a": True})
@@ -717,7 +702,7 @@ class TestConstructorAndParamSchemasValidation:
         with pytest.raises(ValueError):
             Distribution(schema, branch_spec, param_schemas={})
 
-    def test_invalid_param_schemas_keys_and_values(self) -> None:
+    def test_invalid_param_schemas_keys(self) -> None:
         schema = Schema({"a": {"type": "bool"}})
         spec = DistributionSpec({"a": True})
 
@@ -727,8 +712,6 @@ class TestConstructorAndParamSchemasValidation:
             Distribution(schema, spec, param_schemas={"type": schema})
         with pytest.raises(ValueError):
             Distribution(schema, spec, param_schemas={"bad-name": schema})
-        with pytest.raises(TypeError):
-            Distribution(schema, spec, param_schemas={"p": {"a": {"type": "bool"}}})  # type: ignore[dict-item]
 
     def test_resolve_leaves_none_with_branch_raises_value_error(self) -> None:
         schema = Schema({"a": {"type": "bool"}})

@@ -221,18 +221,6 @@ class TestStructIsolationAndImmutability:
 
 
 class TestStructErrors:
-    @pytest.mark.parametrize("bad_schema", [None, {}, "schema", 123])
-    def test_invalid_schema_raises_type_error(self, bad_schema: object) -> None:
-        with pytest.raises(TypeError):
-            Struct(bad_schema, {"a": True})  # type: ignore[arg-type]
-
-    @pytest.mark.parametrize("bad_schema", [None, {}, "schema"])
-    def test_from_yaml_invalid_schema_raises_type_error(
-        self, bad_schema: object, tmp_path: Path
-    ) -> None:
-        with pytest.raises(TypeError):
-            Struct.from_yaml(bad_schema, tmp_path / "missing.yaml")  # type: ignore[arg-type]
-
     def test_from_yaml_non_dict_raises_type_error(self, tmp_path: Path) -> None:
         schema = Schema({"a": {"type": "bool"}})
         yaml_file = tmp_path / "list.yaml"
@@ -342,14 +330,14 @@ class TestStructErrors:
             with pytest.raises(ValueError):
                 Struct(schema, data)
 
-    @pytest.mark.parametrize("bad_key", ["unknown", "", 123, None, _StrSub("object_count"), []])
-    def test_getitem_unknown_or_non_str_key_raises_key_error(
-        self, bad_key: object
+    @pytest.mark.parametrize("bad_key", ["unknown", ""])
+    def test_getitem_unknown_key_raises_key_error(
+        self, bad_key: str
     ) -> None:
         schema = _make_nested_schema()
         s = Struct(schema, _make_valid_data())
         with pytest.raises(KeyError):
-            _ = s[bad_key]  # type: ignore[index]
+            _ = s[bad_key]
 
 
 class TestStructFromColumns:

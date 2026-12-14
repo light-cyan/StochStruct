@@ -8,7 +8,6 @@ from typing import Any
 from stochstruct._common import (
     is_strict_int,
     validate_exact_keys,
-    validate_str_dict,
 )
 from stochstruct.algorithms import (
     allocate_quotas,
@@ -29,7 +28,6 @@ from stochstruct.distribution import (
     Distribution,
     ExpSpec,
     FloatUniformSpec,
-    GeometricSpec,
     IntUniformSpec,
     LogNormSpec,
     MixtureSpec,
@@ -108,17 +106,15 @@ def _sample_base_leaf(
             n,
             rng,
         )
-    if isinstance(spec, GeometricSpec):
-        return sample_geometric(
-            spec.min_bound,
-            spec.p,
-            spec.log_q,
-            spec.span,
-            spec.trunc_factor,
-            n,
-            rng,
-        )
-    raise TypeError(f"Unsupported compiled leaf spec: {type(spec).__name__}")
+    return sample_geometric(
+        spec.min_bound,
+        spec.p,
+        spec.log_q,
+        spec.span,
+        spec.trunc_factor,
+        n,
+        rng,
+    )
 
 
 class Sampler:
@@ -131,11 +127,6 @@ class Sampler:
     _params: dict[str, Struct] | None
 
     def __init__(self, distribution: Distribution, seed: int = 0) -> None:
-        if not isinstance(distribution, Distribution):
-            raise TypeError(
-                f"distribution must be a Distribution instance, "
-                f"got {type(distribution).__name__}"
-            )
         if not is_strict_int(seed):
             raise TypeError(f"seed must be int, got {type(seed).__name__}")
         self._distribution = distribution
@@ -150,15 +141,7 @@ class Sampler:
 
     def set_params(self, params: dict[str, Struct]) -> None:
         """Validate and atomically bind external parameter Struct instances."""
-        validate_str_dict(params, "params")
-        for key, value in params.items():
-            if not isinstance(value, Struct):
-                raise TypeError(
-                    f"params[{key!r}] must be a Struct instance, "
-                    f"got {type(value).__name__}"
-                )
-
-        expected_schemas = self._distribution._param_schemas
+        expected_schemas = self._distribution._param_schemas  # pyright: ignore[reportPrivateUsage]
         validate_exact_keys(
             params.keys(),
             expected_schemas.keys(),
@@ -181,12 +164,12 @@ class Sampler:
             raise ValueError(f"n must be >= 0, got {n}")
         if n == 0:
             return []
-        if self._distribution._param_schemas and self._params is None:
+        if self._distribution._param_schemas and self._params is None:  # pyright: ignore[reportPrivateUsage]
             raise RuntimeError(
                 "External parameters must be bound via set_params before sampling"
             )
 
-        leaf_specs = self._distribution._resolve_leaves(self._params)
+        leaf_specs = self._distribution._resolve_leaves(self._params)  # pyright: ignore[reportPrivateUsage]
 
         columns: list[list[Any]] = []
         for spec in leaf_specs:
@@ -203,4 +186,4 @@ class Sampler:
         for col in columns:
             shuffle_sequence(col, self._rng)
 
-        return Struct._from_columns(self._distribution._schema, columns, n)
+        return Struct._from_columns(self._distribution._schema, columns, n)  # pyright: ignore[reportPrivateUsage]

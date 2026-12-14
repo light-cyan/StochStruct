@@ -5,7 +5,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from stochstruct._common import (
     split_path,
@@ -91,10 +91,6 @@ class RangeLeafPred(Predicate):
 
 def compile_predicate(raw: object, param_schema: Schema | None) -> Predicate:
     """Validate and compile a raw predicate mapping against merged param_schema."""
-    if param_schema is not None and not isinstance(param_schema, Schema):
-        raise TypeError(
-            f"param_schema must be Schema or None, got {type(param_schema).__name__}"
-        )
     raw_dict = validate_str_dict(raw, "Predicate")
     if len(raw_dict) != 1:
         raise ValueError(
@@ -108,9 +104,10 @@ def compile_predicate(raw: object, param_schema: Schema | None) -> Predicate:
             raise TypeError(
                 f"Predicate {key!r} operand must be list, got {type(operand).__name__}"
             )
-        if len(operand) == 0:
+        operand_list = cast(list[Any], operand)
+        if len(operand_list) == 0:
             raise ValueError(f"Predicate {key!r} operand must be non-empty")
-        children = tuple(compile_predicate(item, param_schema) for item in operand)
+        children = tuple(compile_predicate(item, param_schema) for item in operand_list)
         return AllPred(children=children) if key == "all" else AnyPred(children=children)
 
     if key == "not":
@@ -123,28 +120,30 @@ def compile_predicate(raw: object, param_schema: Schema | None) -> Predicate:
         raise ValueError(
             f"Predicate leaf path must be '<param_name>.<leaf_path>', got {key!r}"
         )
-    leaf_node = param_schema._get_leaf(key)
+    leaf_node = param_schema._get_leaf(key)  # pyright: ignore[reportPrivateUsage]
     param_name = segments[0]
     subpath = segments[1:]
 
     if isinstance(operand, dict):
-        validate_str_dict(operand, f"Range condition on {key!r}")
+        operand_dict = validate_str_dict(
+            cast(dict[Any, Any], operand), f"Range condition on {key!r}"
+        )
         if not isinstance(leaf_node, (IntLeaf, FloatLeaf)):
             raise ValueError(
                 f"Range condition on {key!r} is only supported for int and float leaves"
             )
-        if len(operand) == 0:
+        if len(operand_dict) == 0:
             raise ValueError(f"Range condition on {key!r} must be non-empty")
         validate_allowed_keys(
-            operand.keys(), {"min", "max"}, f"Range condition on {key!r}"
+            operand_dict.keys(), {"min", "max"}, f"Range condition on {key!r}"
         )
 
         min_val: int | float | None = None
-        if "min" in operand:
-            min_val = leaf_node.validate_value(operand["min"])
+        if "min" in operand_dict:
+            min_val = leaf_node.validate_value(operand_dict["min"])
         max_val: int | float | None = None
-        if "max" in operand:
-            max_val = leaf_node.validate_value(operand["max"])
+        if "max" in operand_dict:
+            max_val = leaf_node.validate_value(operand_dict["max"])
         if min_val is not None and max_val is not None and min_val > max_val:
             raise ValueError(
                 f"Range condition on {key!r} has min ({min_val}) > max ({max_val})"

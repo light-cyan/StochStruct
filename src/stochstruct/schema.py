@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import math
 import os
 from types import MappingProxyType
-from typing import Any
+from typing import Any, cast
 
 from stochstruct._common import (
     is_strict_bool,
@@ -47,7 +47,7 @@ class EnumLeaf:
             raise TypeError(
                 f"Expected {self.elem_type.__name__} for enum, got {type(value).__name__}"
             )
-        if self.elem_type is float and not math.isfinite(value):
+        if type(value) is float and not math.isfinite(value):
             raise ValueError(f"Enum float value must be finite, got {value!r}")
         if value not in self.value_set:
             raise ValueError(f"Value {value!r} is not in enum domain")
@@ -126,16 +126,18 @@ def _parse_leaf(defn: dict[Any, Any], path: str) -> LeafNode:
             raise TypeError(
                 f"Enum 'values' at {path!r} must be list, got {type(raw_values).__name__}"
             )
-        if len(raw_values) == 0:
+        raw_list = cast(list[Any], raw_values)
+        if len(raw_list) == 0:
             raise ValueError(f"Enum 'values' at {path!r} must be non-empty")
 
-        elem_type = type(raw_values[0])
+        first_item: object = raw_list[0]
+        elem_type: type[object] = type(first_item)
         if elem_type not in (str, int, float):
             raise TypeError(
                 f"Enum values at {path!r} must be str, int, or float, "
                 f"got {elem_type.__name__}"
             )
-        for item in raw_values:
+        for item in raw_list:
             if type(item) is not elem_type:
                 raise TypeError(
                     f"Enum values at {path!r} must have uniform type {elem_type.__name__}, "
@@ -144,10 +146,13 @@ def _parse_leaf(defn: dict[Any, Any], path: str) -> LeafNode:
             if elem_type is float:
                 validate_finite_float(item, f"Enum float value at {path!r}")
 
-        value_set = frozenset(raw_values)
-        if len(value_set) != len(raw_values):
+        value_set: frozenset[str | int | float] = frozenset(raw_list)
+        if len(value_set) != len(raw_list):
             raise ValueError(f"Enum 'values' at {path!r} must not contain duplicates")
-        return EnumLeaf(elem_type=elem_type, value_set=value_set)
+        return EnumLeaf(
+            elem_type=cast(type[str] | type[int] | type[float], elem_type),
+            value_set=value_set,
+        )
 
     if leaf_type == "int":
         validate_allowed_keys(
@@ -180,12 +185,13 @@ def _parse_group(mapping: dict[Any, Any], prefix: str) -> GroupNode:
             raise TypeError(
                 f"Node at {child_path!r} must be dict, got {type(child).__name__}"
             )
-        if len(child) == 0:
+        child_dict = cast(dict[Any, Any], child)
+        if len(child_dict) == 0:
             raise ValueError(f"Node at {child_path!r} must be non-empty")
-        if "type" in child:
-            children[key] = _parse_leaf(child, child_path)
+        if "type" in child_dict:
+            children[key] = _parse_leaf(child_dict, child_path)
         else:
-            children[key] = _parse_group(child, child_path)
+            children[key] = _parse_group(child_dict, child_path)
 
     return GroupNode(children=children)
 
@@ -266,8 +272,6 @@ class Schema:
 
     def _get_leaf(self, path: str) -> LeafNode:
         """Look up a leaf node by dot-separated path in O(1) time."""
-        if type(path) is not str:
-            raise TypeError(f"leaf path must be str, got {type(path).__name__}")
         leaf = self._ensure_leaf_map().get(path)
         if leaf is None:
             raise ValueError(f"Leaf path {path!r} does not exist in schema")
@@ -300,21 +304,9 @@ class Schema:
 
 def merge_param_schemas(param_schemas: dict[str, Schema]) -> Schema:
     """Merge a non-empty dict of named parameter Schemas into one unified Schema."""
-    if type(param_schemas) is not dict:
-        raise TypeError(
-            f"param_schemas must be dict, got {type(param_schemas).__name__}"
-        )
-    if len(param_schemas) == 0:
-        raise ValueError("param_schemas must be non-empty")
-
     children: dict[str, GroupNode] = {}
     for key, schema in param_schemas.items():
         validate_identifier(key, context="param_schemas key")
-        if not isinstance(schema, Schema):
-            raise TypeError(
-                f"param_schemas[{key!r}] must be a Schema instance, "
-                f"got {type(schema).__name__}"
-            )
-        children[key] = schema._root
+        children[key] = schema._root  # pyright: ignore[reportPrivateUsage]
 
-    return Schema._from_group(GroupNode(children=children))
+    return Schema._from_group(GroupNode(children=children))  # pyright: ignore[reportPrivateUsage]

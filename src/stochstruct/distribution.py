@@ -8,7 +8,7 @@ from dataclasses import dataclass
 import math
 import os
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from stochstruct._common import (
     load_yaml_dict,
@@ -404,12 +404,13 @@ def _compile_weights(
         raise TypeError(
             f"'weights' mapping at {path!r} must be dict, got {type(raw_weights).__name__}"
         )
-    if len(raw_weights) == 0:
+    raw_dict = cast(dict[Any, Any], raw_weights)
+    if len(raw_dict) == 0:
         raise ValueError(f"'weights' mapping at {path!r} must be non-empty")
 
-    weighted_candidates = [
+    weighted_candidates: list[tuple[bool | str | int | float, Any]] = [
         (schema_node.validate_value(cand_key), raw_w)
-        for cand_key, raw_w in raw_weights.items()
+        for cand_key, raw_w in raw_dict.items()
     ]
     candidates, probs = _normalize_weights(weighted_candidates, path)
     return WeightsSpec(candidates=candidates, probs=probs)
@@ -747,34 +748,36 @@ def _compile_leaf(
 ) -> CompiledLeafSpec:
     """Validate and compile a leaf distribution primitive."""
     if isinstance(raw_node, dict):
-        validate_str_dict(raw_node, f"Leaf primitive at {location!r}")
-        if len(raw_node) != 1:
+        raw_dict = validate_str_dict(
+            cast(dict[Any, Any], raw_node), f"Leaf primitive at {location!r}"
+        )
+        if len(raw_dict) != 1:
             raise ValueError(
                 f"Leaf primitive dict at {location!r} must have exactly one key, "
-                f"got {len(raw_node)}"
+                f"got {len(raw_dict)}"
             )
-        prim_key = next(iter(raw_node))
+        prim_key = next(iter(raw_dict))
         if prim_key == "mixture" and allow_mixture:
-            return _compile_mixture(schema_node, raw_node["mixture"], location)
+            return _compile_mixture(schema_node, raw_dict["mixture"], location)
         if prim_key == "weights":
-            return _compile_weights(schema_node, raw_node["weights"], location)
+            return _compile_weights(schema_node, raw_dict["weights"], location)
         if prim_key == "uniform":
-            return _compile_uniform(schema_node, raw_node["uniform"], location)
+            return _compile_uniform(schema_node, raw_dict["uniform"], location)
         if prim_key == "truncnorm":
             return _compile_truncnorm(
-                schema_node, raw_node["truncnorm"], location
+                schema_node, raw_dict["truncnorm"], location
             )
         if prim_key == "lognorm":
-            return _compile_lognorm(schema_node, raw_node["lognorm"], location)
+            return _compile_lognorm(schema_node, raw_dict["lognorm"], location)
         if prim_key == "exp":
-            return _compile_exp(schema_node, raw_node["exp"], location)
+            return _compile_exp(schema_node, raw_dict["exp"], location)
         if prim_key == "triangular":
             return _compile_triangular(
-                schema_node, raw_node["triangular"], location
+                schema_node, raw_dict["triangular"], location
             )
         if prim_key == "geometric":
             return _compile_geometric(
-                schema_node, raw_node["geometric"], location
+                schema_node, raw_dict["geometric"], location
             )
         raise ValueError(
             f"Unknown leaf primitive {prim_key!r} at {location!r}"
@@ -794,11 +797,12 @@ def _compile_mixture(
         raise TypeError(
             f"'mixture' at {path!r} must be list, got {type(raw_components).__name__}"
         )
-    if len(raw_components) == 0:
+    raw_list = cast(list[Any], raw_components)
+    if len(raw_list) == 0:
         raise ValueError(f"'mixture' at {path!r} must be non-empty")
 
     weighted_components: list[tuple[BaseLeafSpec, Any]] = []
-    for idx, item in enumerate(raw_components):
+    for idx, item in enumerate(raw_list):
         entry = validate_str_dict(item, f"'mixture' entry {idx} at {path!r}")
         validate_exact_keys(
             entry.keys(),
@@ -825,17 +829,20 @@ def _compile_node(
     location = path if path else "<root>"
 
     if type(raw_node) is list:
-        if len(raw_node) < 2:
+        raw_list = cast(list[Any], raw_node)
+        if len(raw_list) < 2:
             raise ValueError(
                 f"Conditional branch list at {location!r} must have at least one "
                 f"when/then entry and one default entry"
             )
-        for item in raw_node:
+        items = [
             validate_str_dict(item, f"Conditional branch entry at {location!r}")
+            for item in raw_list
+        ]
 
         branches: list[tuple[Predicate, DistNode]] = []
-        for idx in range(len(raw_node) - 1):
-            item = raw_node[idx]
+        for idx in range(len(items) - 1):
+            item = items[idx]
             validate_exact_keys(
                 item.keys(),
                 {"when", "then"},
@@ -847,7 +854,7 @@ def _compile_node(
             )
             branches.append((pred, body))
 
-        last_item = raw_node[-1]
+        last_item = items[-1]
         validate_exact_keys(
             last_item.keys(),
             {"default"},
@@ -919,21 +926,6 @@ class Distribution:
         spec: DistributionSpec,
         param_schemas: dict[str, Schema] | None = None,
     ) -> None:
-        if not isinstance(schema, Schema):
-            raise TypeError(
-                f"schema must be a Schema instance, got {type(schema).__name__}"
-            )
-        if not isinstance(spec, DistributionSpec):
-            raise TypeError(
-                f"spec must be a DistributionSpec instance, "
-                f"got {type(spec).__name__}"
-            )
-        if param_schemas is not None and type(param_schemas) is not dict:
-            raise TypeError(
-                f"param_schemas must be dict or None, "
-                f"got {type(param_schemas).__name__}"
-            )
-
         if param_schemas is None or len(param_schemas) == 0:
             merged_param_schema: Schema | None = None
             stored_param_schemas: Mapping[str, Schema] = MappingProxyType({})
@@ -942,7 +934,7 @@ class Distribution:
             stored_param_schemas = MappingProxyType(dict(param_schemas))
 
         root = _compile_node(
-            schema._root, spec._data, merged_param_schema, path=""
+            schema._root, spec._data, merged_param_schema, path=""  # pyright: ignore[reportPrivateUsage]
         )
 
         self._schema = schema

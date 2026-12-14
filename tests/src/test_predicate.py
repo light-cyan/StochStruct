@@ -442,10 +442,6 @@ class TestLogicalCombinatorsAndShortCircuit:
 
 
 class TestCompileValidationErrors:
-    def test_invalid_param_schema_type(self) -> None:
-        with pytest.raises(TypeError):
-            compile_predicate({"env.indoor": True}, {})  # type: ignore[arg-type]
-
     def test_param_schema_none_raises_value_error(self) -> None:
         with pytest.raises(ValueError, match="External parameters"):
             compile_predicate({"env.indoor": True}, None)

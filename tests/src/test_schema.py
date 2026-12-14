@@ -352,8 +352,6 @@ class TestLeafValidateValue:
 class TestSchemaLookupAndChildSchema:
     def test_get_leaf_errors(self) -> None:
         schema = Schema(_sample_schema_dict())
-        with pytest.raises(TypeError):
-            schema._get_leaf(123)  # type: ignore[arg-type]
         for bad_path in ("", ".object_count", "geometry.", "a..b", "type", "geometry.type"):
             with pytest.raises(ValueError):
                 schema._get_leaf(bad_path)
@@ -444,16 +442,8 @@ class TestMergeParamSchemas:
     def test_merge_param_schemas_errors(self) -> None:
         s = Schema({"a": {"type": "bool"}})
         with pytest.raises(TypeError):
-            merge_param_schemas([])  # type: ignore[arg-type]
-        with pytest.raises(TypeError):
-            merge_param_schemas(_DictSub(a=s))
-        with pytest.raises(ValueError):
-            merge_param_schemas({})
-        with pytest.raises(TypeError):
             merge_param_schemas({1: s})  # type: ignore[dict-item]
         with pytest.raises(ValueError):
             merge_param_schemas({"type": s})
         with pytest.raises(ValueError):
             merge_param_schemas({"bad-key": s})
-        with pytest.raises(TypeError):
-            merge_param_schemas({"ctx": {"a": {"type": "bool"}}})  # type: ignore[dict-item]

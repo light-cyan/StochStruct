@@ -26,7 +26,7 @@
 
 全包统一使用 Python 内置异常按语义表达错误：
 
-- `TypeError`：参数或字段值的 Python 类型不符合接口与语法要求（如顶层映射非 `dict`、`bool` 传入整型位置、非 `Schema`/`Struct` 实例或修改只读 `Struct`）。
+- `TypeError`：参数或字段值的 Python 类型不符合接口与语法要求（如顶层映射非 `dict`、`bool` 传入整型位置或修改只读 `Struct`）。
 - `ValueError`：标识符非法、键集合空缺或失配、取值或区间越界、数值参数或截断区间概率差非法、`sample_n` 的 `n < 0`，以及 `set_params` 键集合或 `Schema` 不匹配。
 - `KeyError`：通过 `Struct[key]` 访问目标 `Schema` 中缺失的字段键。
 - `RuntimeError`：分布声明了非空外部参数而调用 `sample_n` 时尚未通过 `set_params` 完成绑定。

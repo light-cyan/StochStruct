@@ -114,7 +114,7 @@ class TestSamplerInterfaceAndStateLifecycle:
         wrong_schema = Schema({"mode": {"type": "enum", "values": ["a", "b", "c"]}})
         wrong_p = Struct(wrong_schema, {"mode": "a"})
 
-        # Missing key, extra key, wrong Schema, or non-Struct value rejected.
+        # Missing key, extra key, or wrong Schema rejected.
         with pytest.raises(STANDARD_ERRORS):
             sampler.set_params({})
         with pytest.raises(STANDARD_ERRORS):
@@ -123,8 +123,6 @@ class TestSamplerInterfaceAndStateLifecycle:
             sampler.set_params({"other": valid_p})
         with pytest.raises(STANDARD_ERRORS):
             sampler.set_params({"p": wrong_p})
-        with pytest.raises(STANDARD_ERRORS):
-            sampler.set_params({"p": {"mode": "a"}})  # type: ignore[dict-item]
 
         # Valid binding succeeds and updates state.
         sampler.set_params({"p": valid_p})

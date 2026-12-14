@@ -117,11 +117,6 @@ class TestSamplerInitAndSeed:
         assert out1 == out2
         assert out1 != out3
 
-    @pytest.mark.parametrize("bad_dist", [None, {}, "dist", 123])
-    def test_init_rejects_non_distribution(self, bad_dist: object) -> None:
-        with pytest.raises(TypeError):
-            Sampler(bad_dist)  # type: ignore[arg-type]
-
     @pytest.mark.parametrize("bad_seed", [True, False, 1.0, "0", None, IntSub(1)])
     def test_init_rejects_non_strict_int_seed(self, bad_seed: object) -> None:
         _, dist = _make_simple_dist()
@@ -164,30 +159,6 @@ class TestSamplerSetParams:
         with pytest.raises(ValueError):
             sampler.set_params({"extra": other_struct})
 
-    @pytest.mark.parametrize(
-        "bad_params",
-        [None, [], (), "ctx", 123, MappingProxyType({}), DictSub()],
-    )
-    def test_rejects_non_dict_params(self, bad_params: object) -> None:
-        _, _, dist = _make_param_dist()
-        sampler = Sampler(dist)
-        with pytest.raises(TypeError):
-            sampler.set_params(bad_params)  # type: ignore[arg-type]
-
-    def test_rejects_non_strict_str_keys_and_non_struct_values(self) -> None:
-        param_schema, _, dist = _make_param_dist()
-        valid_struct = Struct(param_schema, {"mode": "low"})
-        sampler = Sampler(dist)
-
-        with pytest.raises(TypeError):
-            sampler.set_params({1: valid_struct})  # type: ignore[dict-item]
-        with pytest.raises(TypeError):
-            sampler.set_params({StrSub("ctx"): valid_struct})
-        with pytest.raises(TypeError):
-            sampler.set_params({"ctx": {"mode": "low"}})  # type: ignore[dict-item]
-        with pytest.raises(TypeError):
-            sampler.set_params({"extra": "not_a_struct"})  # type: ignore[dict-item]
-
     def test_rejects_missing_extra_and_mismatched_schema(self) -> None:
         param_schema, _, dist = _make_param_dist()
         valid_struct = Struct(param_schema, {"mode": "low"})
@@ -224,10 +195,6 @@ class TestSamplerSetParams:
         sampler = Sampler(dist, seed=5)
         sampler.set_params({"ctx": ctx_low})
 
-        with pytest.raises(TypeError):
-            sampler.set_params("bad")  # type: ignore[arg-type]
-        with pytest.raises(TypeError):
-            sampler.set_params({"ctx": 123})  # type: ignore[dict-item]
         with pytest.raises(ValueError):
             sampler.set_params({})
         with pytest.raises(ValueError):

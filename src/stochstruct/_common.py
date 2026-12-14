@@ -6,7 +6,7 @@ from collections.abc import Mapping, Set
 import math
 import os
 import re
-from typing import Any, TypeGuard
+from typing import Any, TypeGuard, cast
 
 import yaml
 
@@ -75,7 +75,7 @@ def validate_finite_float(value: object, context: str = "float value") -> float:
 
 def validate_finite_real(value: object, context: str = "number") -> int | float:
     """Validate a strict int or finite strict float, preserving exact value."""
-    if type(value) not in (int, float):
+    if not (type(value) is int or type(value) is float):
         raise TypeError(
             f"{context} must be int or float, got {type(value).__name__}"
         )
@@ -147,12 +147,13 @@ def validate_str_dict(mapping: object, context: str = "mapping") -> dict[str, An
     """Validate that mapping is a strict dict whose keys are all strict str."""
     if type(mapping) is not dict:
         raise TypeError(f"{context} must be dict, got {type(mapping).__name__}")
-    for key in mapping:
+    raw_dict = cast(dict[Any, Any], mapping)
+    for key in raw_dict:
         if type(key) is not str:
             raise TypeError(
                 f"{context} keys must be str, got {type(key).__name__}"
             )
-    return mapping
+    return cast(dict[str, Any], raw_dict)
 
 
 def validate_allowed_keys(
@@ -189,4 +190,4 @@ def load_yaml_dict(filename: str | os.PathLike[str]) -> dict[str, Any]:
             f"Expected top-level YAML mapping (dict) in {os.fspath(filename)!r}, "
             f"got {type(data).__name__}"
         )
-    return data
+    return cast(dict[str, Any], data)
