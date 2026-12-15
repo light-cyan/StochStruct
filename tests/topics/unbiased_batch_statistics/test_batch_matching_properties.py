@@ -112,6 +112,7 @@ def _spearman(xs: list[float], ys: list[float]) -> float:
         ({"type": "enum", "values": [10, 20, 30]}, {10: 3, 20: 5, 30: 1}),
         ({"type": "enum", "values": [0.25, 0.5, 1.25]}, {0.25: 1.5, 0.5: 2.5, 1.25: 3.0}),
         ({"type": "int", "min": -2, "max": 5}, {-2: 1, 0: 3, 3: 2, 5: 0}),
+        ({"type": "float", "min": -1.5, "max": 3.5}, {-1.5: 1, 0.5: 3, 2.25: 2, 3.5: 0}),
     ],
 )
 @pytest.mark.parametrize("n", [1, 2, 3, 7, 13, 17, 29, 37, 97])
@@ -147,6 +148,7 @@ def test_weights_single_batch_quota_invariant(
         ({"type": "enum", "values": [1, 2, 3]}, {1: 2, 2: 3, 3: 6}, 13),
         ({"type": "enum", "values": [0.5, 1.5, 2.5]}, {0.5: 1.0, 1.5: 2.0, 2.5: 5.0}, 19),
         ({"type": "int", "min": 0, "max": 4}, {0: 1, 1: 3, 2: 2, 4: 5}, 23),
+        ({"type": "float", "min": 0.0, "max": 5.0}, {0.25: 1, 1.5: 3, 4.75: 2}, 17),
     ],
 )
 def test_weights_multiseed_unbiased_expectation(

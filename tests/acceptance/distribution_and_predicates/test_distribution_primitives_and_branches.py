@@ -121,6 +121,7 @@ class TestTypeCompatibilityMatrixAndPrimitives:
                 "i_weights": {"type": "int", "min": 0, "max": 10},
                 "i_trunc": {"type": "int", "min": 0, "max": 10},
                 "f_const": {"type": "float", "min": -5.0, "max": 5.0},
+                "f_weights": {"type": "float", "min": -5.0, "max": 5.0},
                 "f_trunc": {"type": "float", "min": -5.0, "max": 5.0},
             }
         )
@@ -138,6 +139,7 @@ class TestTypeCompatibilityMatrixAndPrimitives:
                     "truncnorm": {"mean": 5.0, "std": 1.5, "min": 0, "max": 10}
                 },
                 "f_const": -2.5,
+                "f_weights": {"weights": {-1.5: 1, 2.5: 3}},
                 "f_trunc": {
                     "truncnorm": {
                         "mean": 0.0,
@@ -162,6 +164,7 @@ class TestTypeCompatibilityMatrixAndPrimitives:
             assert s["i_weights"] in (0, 10)
             assert type(s["i_trunc"]) is int and 0 <= s["i_trunc"] <= 10
             assert s["f_const"] == -2.5
+            assert type(s["f_weights"]) is float and s["f_weights"] in (-1.5, 2.5)
             assert type(s["f_trunc"]) is float and -5.0 <= s["f_trunc"] <= 5.0
 
     @pytest.mark.parametrize(
@@ -181,11 +184,6 @@ class TestTypeCompatibilityMatrixAndPrimitives:
             (
                 {"type": "enum", "values": [0.5, 1.5]},
                 {"truncnorm": {"mean": 1.0, "std": 0.2, "min": 0.5, "max": 1.5}},
-            ),
-            # float + weights -> unsupported
-            (
-                {"type": "float", "min": 0.0, "max": 2.0},
-                {"weights": {0.5: 1, 1.5: 2}},
             ),
         ],
     )

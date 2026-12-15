@@ -28,8 +28,6 @@ from stochstruct.algorithms import (
 )
 from stochstruct.predicate import Predicate, compile_predicate
 from stochstruct.schema import (
-    BoolLeaf,
-    EnumLeaf,
     FloatLeaf,
     GroupNode,
     IntLeaf,
@@ -394,12 +392,7 @@ def _normalize_weights(
 def _compile_weights(
     schema_node: LeafNode, raw_weights: Any, path: str
 ) -> WeightsSpec:
-    """Validate and compile a weights primitive for bool, enum, or int leaves."""
-    if not isinstance(schema_node, (BoolLeaf, EnumLeaf, IntLeaf)):
-        raise ValueError(
-            f"'weights' primitive at {path!r} is not supported for "
-            f"{type(schema_node).__name__}"
-        )
+    """Validate and compile a weights primitive for any leaf type."""
     if type(raw_weights) is not dict:
         raise TypeError(
             f"'weights' mapping at {path!r} must be dict, got {type(raw_weights).__name__}"

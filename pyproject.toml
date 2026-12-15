@@ -1,6 +1,6 @@
 [project]
 name = "stochstruct"
-version = "0.1.3"
+version = "0.1.4"
 description = "Structured random sampling engine over fixed-topology field trees."
 readme = "README.md"
 license = "MIT"

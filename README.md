@@ -135,7 +135,7 @@ A `Schema` is a non-empty nested mapping composed of **group nodes** and **leaf 
 | `bool` | Yes | Yes | — | — | — | — | — | — | Yes |
 | `enum` | Yes | Yes | — | — | — | — | — | — | Yes |
 | `int` | Yes | Yes | Discrete | Rounded | Rounded | Rounded | Rounded | Discrete | Yes |
-| `float` | Yes | — | Continuous | Continuous | Continuous | Continuous | Continuous | — | Yes |
+| `float` | Yes | Yes | Continuous | Continuous | Continuous | Continuous | Continuous | — | Yes |
 
 | Primitive | Syntax | Summary |
 | --- | --- | --- |

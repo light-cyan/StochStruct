@@ -532,6 +532,7 @@ class TestPrimitivesCompilation:
                 "ei": {"type": "enum", "values": [1, 2, 3]},
                 "ef": {"type": "enum", "values": [0.25, 0.5, 1.0]},
                 "i": {"type": "int", "min": 0, "max": 10},
+                "f": {"type": "float", "min": -1.0, "max": 2.0},
             }
         )
         spec = DistributionSpec(
@@ -541,6 +542,7 @@ class TestPrimitivesCompilation:
                 "ei": {"weights": {1: 2, 2: 0, 3: 6}},
                 "ef": {"weights": {0.25: 1.5, 0.5: 0.0, 1.0: 4.5}},
                 "i": {"weights": {0: 0, 5: 1, 10: 3}},
+                "f": {"weights": {-1.0: 0.0, 0.25: 1, 1.5: 3.0}},
             }
         )
         dist = Distribution(schema, spec)
@@ -550,6 +552,7 @@ class TestPrimitivesCompilation:
         assert leaves[2] == WeightsSpec(candidates=(1, 3), probs=(0.25, 0.75))
         assert leaves[3] == WeightsSpec(candidates=(0.25, 1.0), probs=(0.25, 0.75))
         assert leaves[4] == WeightsSpec(candidates=(5, 10), probs=(0.25, 0.75))
+        assert leaves[5] == WeightsSpec(candidates=(0.25, 1.5), probs=(0.25, 0.75))
 
     def test_truncnorm_int_equal_bounds_and_unbounded(self) -> None:
         schema = Schema(
@@ -905,12 +908,6 @@ class TestLeafPrimitiveValidationErrors:
             )
 
     def test_incompatible_primitives(self) -> None:
-        # weights on float
-        with pytest.raises(ValueError):
-            Distribution(
-                Schema({"x": {"type": "float"}}),
-                DistributionSpec({"x": {"weights": {1.0: 1}}}),
-            )
         # truncnorm on bool
         with pytest.raises(ValueError):
             Distribution(
@@ -943,6 +940,20 @@ class TestLeafPrimitiveValidationErrors:
             Distribution(
                 int_schema, DistributionSpec({"x": {"weights": {0: 1}}})
             )
+
+        float_schema = Schema({"x": {"type": "float", "min": 0.0, "max": 2.0}})
+        for bad_f_key in (1, True, "1.0", _FloatSub(1.0)):
+            with pytest.raises(TypeError):
+                Distribution(
+                    float_schema,
+                    DistributionSpec({"x": {"weights": {bad_f_key: 1}}}),
+                )
+        for bad_f_val in (-0.1, 2.1, math.nan, math.inf, -math.inf):
+            with pytest.raises(ValueError):
+                Distribution(
+                    float_schema,
+                    DistributionSpec({"x": {"weights": {bad_f_val: 1}}}),
+                )
 
         # Invalid weight type (bool, str, None, int/float subclass)
         for bad_w in (True, False, "1", None, _IntSub(1), _FloatSub(1.0)):
@@ -1647,7 +1658,8 @@ class TestNewPrimitivesCompilation:
                             "then": {
                                 "mixture": [
                                     {"weight": 1, "dist": 50.0},
-                                    {"weight": 1, "dist": {"exp": {"rate": 0.2, "max": 100.0}}},
+                                    {"weight": 1, "dist": {"weights": {10.0: 1, 20.0: 3}}},
+                                    {"weight": 2, "dist": {"exp": {"rate": 0.2, "max": 100.0}}},
                                 ]
                             },
                         },
@@ -1680,9 +1692,12 @@ class TestNewPrimitivesCompilation:
         assert isinstance(high_leaves[2].components[0], IntUniformSpec)
         assert isinstance(high_leaves[2].components[1], TriangularSpec)
         assert isinstance(high_leaves[3], MixtureSpec)
-        assert high_leaves[3].probs == pytest.approx((0.5, 0.5))
+        assert high_leaves[3].probs == pytest.approx((0.25, 0.25, 0.5))
         assert isinstance(high_leaves[3].components[0], ConstantSpec)
-        assert isinstance(high_leaves[3].components[1], ExpSpec)
+        assert high_leaves[3].components[1] == WeightsSpec(
+            candidates=(10.0, 20.0), probs=(0.25, 0.75)
+        )
+        assert isinstance(high_leaves[3].components[2], ExpSpec)
         assert high_leaves[4] == ConstantSpec(value=2)
 
         low_leaves = dist._resolve_leaves({"ctx": Struct(param_schema, {"high": False})})
@@ -1762,7 +1777,7 @@ class TestNewPrimitivesCompilation:
         with pytest.raises(ValueError, match="not supported"):
             Distribution(
                 float_s,
-                DistributionSpec({"x": {"mixture": [{"weight": 1, "dist": {"weights": {1.0: 1}}}]}}),
+                DistributionSpec({"x": {"mixture": [{"weight": 1, "dist": {"geometric": {"p": 0.5}}}]}}),
             )
 
         # Nested mixture and inner conditional branch list rejected

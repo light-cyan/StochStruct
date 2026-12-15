@@ -11,7 +11,7 @@ A `Schema` is a non-empty mapping representing the root group, recursively built
 
 ### YAML Literal Rules
 - **Positions accepting both `int` and `float`**: `min` / `max` on `float` `Schema` leaves, and real-valued distribution parameters (`weights` / `mixture` weights, interval bounds on `float` leaves, and `mean`, `std`, `rate`, `mode`, `p`).
-- **Positions strictly requiring `float`**: `Struct` data values for `float` leaves, scalar constant primitives on `float` leaves, and predicate literals or `{ min, max }` interval endpoints on `float` parameters (write `5.0` in YAML; `5` parses as `int` and raises `TypeError`).
+- **Positions strictly requiring `float`**: `Struct` data values for `float` leaves, scalar constant primitives and `weights` candidate keys on `float` leaves, and predicate literals or `{ min, max }` interval endpoints on `float` parameters (write `5.0` in YAML; `5` parses as `int` and raises `TypeError`).
 - **Boolean literal quoting**: `PyYAML`'s `safe_load` parses unquoted `yes`, `no`, `on`, `off` as `bool`; quote them (e.g. `"yes"`) when used as string `enum` candidates or values.
 
 
@@ -22,7 +22,7 @@ The top-level root of `DistributionSpec` is a group mapping matching the target 
 Syntax: `<literal>`. Must belong to the leaf's `Schema` domain; defines $P(X_i = c) = 1$.
 
 ### Discrete Relative Weights (`weights`)
-Syntax: `{ weights: { <candidate_1>: <weight_1>, ... } }`. Supported on `bool`, `enum`, `int`.
+Syntax: `{ weights: { <candidate_1>: <weight_1>, ... } }`. Supported on all four leaf types.
 
 - **Parameters & semantics**: Non-empty mapping; each candidate key belongs to the leaf domain (a non-empty subset suffices); weights $w(v) \ge 0$ are finite real numbers with finite float64 total $W = \sum_v w(v) > 0$ (zero-weight candidates have probability `0`), defining $P(X_i = v) = w(v) / W$.
 

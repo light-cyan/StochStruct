@@ -11,7 +11,7 @@
 
 ### YAML 字面量规则
 - **同时接受 `int` 与 `float` 的位置**：`Schema` 中 `float` 的 `min` / `max`，以及各分布原语的实数参数（`weights` / `mixture` 权重、`float` 叶子上的区间端点，以及 `mean`、`std`、`rate`、`mode`、`p`）。
-- **严格要求 `float` 的位置**：`float` 叶子的 `Struct` 数据值、标量常数原语，以及条件谓词中的字面量与 `{ min, max }` 区间端点（YAML 中须写为带小数点的 `5.0`，写 `5` 会被解析为 `int` 并触发 `TypeError`）。
+- **严格要求 `float` 的位置**：`float` 叶子的 `Struct` 数据值、标量常数原语与 `weights` 候选键，以及条件谓词中的字面量与 `{ min, max }` 区间端点（YAML 中须写为带小数点的 `5.0`，写 `5` 会被解析为 `int` 并触发 `TypeError`）。
 - **布尔字面量转义**：`PyYAML` 的 `safe_load` 会将未加引号的 `yes`、`no`、`on`、`off` 解析为 `bool`，作为字符串 `enum` 候选值或取值时须加引号（如 `"yes"`）。
 
 
@@ -22,7 +22,7 @@
 语法：`<literal>`。须属于目标叶子 `Schema` 值域，定义 $P(X_i = c) = 1$。
 
 ### 离散相对权重（`weights`）
-语法：`{ weights: { <candidate_1>: <weight_1>, ... } }`。支持 `bool`、`enum`、`int`。
+语法：`{ weights: { <candidate_1>: <weight_1>, ... } }`。支持全部四类叶子类型。
 
 - **参数与语义**：非空映射；各候选键属于目标叶子值域（只需覆盖非空子集）；权重 $w(v) \ge 0$ 为有限实数，总和 $W = \sum_v w(v) > 0$ 且在双精度下有限（零权重候选采样概率为 `0`），$P(X_i = v) = w(v) / W$。
 
